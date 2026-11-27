@@ -1,7 +1,3 @@
-"""
-Django settings for eya_questionnaire project.
-"""
-
 import os
 import sys
 from pathlib import Path
@@ -58,6 +54,7 @@ THIRD_PARTY_APPS = [
     'crispy_forms',
     'crispy_bootstrap5',
     'django_filters',
+    'storages',
 ]
 
 LOCAL_APPS = [
@@ -317,22 +314,26 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = config(
 # STORAGE BACKENDS
 # ============================================================
 
-# Django 4.2+ STORAGES dict
-# (replaces deprecated DEFAULT_FILE_STORAGE / STATICFILES_STORAGE)
+# Django 4.2+ storage configuration.
+# Production uses DigitalOcean Spaces; local development and tests
+# can continue using the local filesystem.
 
-# Set DEFAULT_FILE_STORAGE env var in production
-# to switch to S3/GCS without code changes.
+USE_SPACES_STORAGE = config(
+    'USE_SPACES_STORAGE',
+    default=not DEBUG,
+    cast=bool
+)
 
 STORAGES = {
     "default": {
-        "BACKEND": config(
-            'DEFAULT_FILE_STORAGE',
-            default='django.core.files.storage.FileSystemStorage',
+        "BACKEND": (
+            "storages.backends.s3.S3Storage"
+            if USE_SPACES_STORAGE and not TESTING and 'pytest' not in sys.modules
+            else "django.core.files.storage.FileSystemStorage"
         ),
     },
     "staticfiles": {
-        "BACKEND":
-            "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 
@@ -341,45 +342,31 @@ STORAGES = {
 # TEST STORAGE SAFETY
 # ============================================================
 
-# The test suite must NEVER touch real object storage.
-# Per-test @override_settings(DEFAULT_FILE_STORAGE=...)
-# does NOT work:
-# that setting was deprecated in Django 4.2 and REMOVED in 5.1.
-#
-# Forcing it here means a new test that forgets the decorator
-# is still safe.
-
-# ('pytest' in sys.modules covers a future pytest runner,
-# where sys.argv has no 'test'.)
-
+# Tests must never read from or write to the production Spaces bucket.
 if TESTING or 'pytest' in sys.modules:
     STORAGES['default'] = {
         'BACKEND': 'django.core.files.storage.FileSystemStorage'
     }
-
     MEDIA_ROOT = BASE_DIR / 'test_media'
 
 
 # ============================================================
-# AWS S3
+# DIGITALOCEAN SPACES (S3-COMPATIBLE STORAGE)
 # ============================================================
-
-# Only required when DEFAULT_FILE_STORAGE =
-# storages.backends.s3boto3.S3Boto3Storage
 
 AWS_STORAGE_BUCKET_NAME = config(
     'AWS_STORAGE_BUCKET_NAME',
-    default=''
+    default='dse-evidence-storage'
 )
-
-# IMPORTANT:
-# AWS_S3_REGION_NAME must match the bucket's actual region.
-# If it is empty or wrong, boto3 talks to us-east-1 and S3
-# answers every request with a redirect to the real region.
 
 AWS_S3_REGION_NAME = config(
     'AWS_S3_REGION_NAME',
-    default=''
+    default='fra1'
+)
+
+AWS_S3_ENDPOINT_URL = config(
+    'AWS_S3_ENDPOINT_URL',
+    default='https://fra1.digitaloceanspaces.com'
 )
 
 AWS_ACCESS_KEY_ID = config(
@@ -392,23 +379,27 @@ AWS_SECRET_ACCESS_KEY = config(
     default=''
 )
 
-AWS_DEFAULT_ACL = 'private'
-
-AWS_S3_FILE_OVERWRITE = False
-
-# Virtual-hosted-style endpoints
-# (bucket.s3.region.amazonaws.com) avoid a redirect hop versus
-# the legacy path style and are the recommended default.
-
-AWS_S3_ADDRESSING_STYLE = config(
-    'AWS_S3_ADDRESSING_STYLE',
-    default='virtual'
-)
-
+# Keep evidence documents private. S3Storage will generate signed URLs.
+AWS_DEFAULT_ACL = None
+AWS_QUERYSTRING_AUTH = True
 AWS_QUERYSTRING_EXPIRE = config(
     'AWS_QUERYSTRING_EXPIRE',
     default=3600,
     cast=int
+)
+
+# Do not replace an existing object when a filename collides.
+AWS_S3_FILE_OVERWRITE = False
+
+# Preserve the existing database keys, e.g. evidence/50/file.pdf.
+# Do not add an extra prefix to existing file names.
+AWS_LOCATION = ''
+
+# DigitalOcean Spaces request settings.
+AWS_S3_SIGNATURE_VERSION = 's3v4'
+AWS_S3_ADDRESSING_STYLE = config(
+    'AWS_S3_ADDRESSING_STYLE',
+    default='virtual'
 )
 
 
