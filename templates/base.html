@@ -64,6 +64,8 @@
             </span>
           </a>
 
+          <a href="{% url 'dma_assessment_report' %}" class="nav-item {% if request.resolver_match.url_name == 'dma_assessment_report' %}active{% endif %}">DMA Assessment Report</a>
+
           <a href="{% url 'reports_list' %}" class="nav-item {% if request.resolver_match.url_name == 'reports_list' or request.resolver_match.url_name == 'reports_cycle' %}active{% endif %}">
             <span style="display:inline-flex;align-items:center;gap:10px;">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -96,6 +98,9 @@
             <span style="background:rgba(196,146,42,0.25);color:var(--gold-mid);border-radius:3px;padding:1px 5px;font-size:10.5px;font-weight:600;">{{ pending_request_count }}</span>
             {% endif %}
           </a>
+
+          <div class="nav-section">Document Management</div>
+          <a href="{% url 'organization_documents' %}" class="nav-item {% if request.resolver_match.url_name == 'organization_documents' %}active{% endif %}">Organization Documents</a>
 
           <div class="nav-section">System</div>
 
@@ -144,6 +149,8 @@
             </span>
           </a>
 
+          <a href="{% url 'organization_documents' %}" class="nav-item {% if request.resolver_match.url_name == 'organization_documents' %}active{% endif %}">My Organization Documents</a>
+
           <a href="{% url 'library_list' %}" class="nav-item {% if request.resolver_match.url_name == 'library_list' %}active{% endif %}">
             <span style="display:inline-flex;align-items:center;gap:10px;">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -175,6 +182,8 @@
             </span>
           </a>
 
+          <a href="{% url 'organization_documents' %}" class="nav-item {% if request.resolver_match.url_name == 'organization_documents' %}active{% endif %}">All Organization Documents</a>
+
           <a href="{% url 'reports_list' %}" class="nav-item {% if request.resolver_match.url_name == 'reports_list' or request.resolver_match.url_name == 'reports_cycle' or request.resolver_match.url_name == 'org_report' or request.resolver_match.url_name == 'export_org_excel' or request.resolver_match.url_name == 'export_org_pdf' %}active{% endif %}">
             <span style="display:inline-flex;align-items:center;gap:10px;">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -191,6 +200,8 @@
 
         {% elif role == 'judges' or role == 'judge' %}
           <div class="nav-section">Judging</div>
+
+          <a href="{% url 'organization_documents' %}" class="nav-item {% if request.resolver_match.url_name == 'organization_documents' %}active{% endif %}">All Organization Documents</a>
 
           <a href="{% url 'judges_dashboard' %}" class="nav-item {% if request.resolver_match.url_name == 'judges_dashboard' or request.resolver_match.url_name == 'judge_questionnaire' %}active{% endif %}">
             <span style="display:inline-flex;align-items:center;gap:10px;">

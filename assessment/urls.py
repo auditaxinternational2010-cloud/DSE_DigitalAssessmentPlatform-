@@ -1,7 +1,9 @@
 from django.urls import path
 from . import views
+from .dma_report import dma_assessment_report
 
 urlpatterns = [
+    path('dma-assessment-report/', dma_assessment_report, name='dma_assessment_report'),
     # Admin
     path('admin-dashboard/', views.admin_dashboard, name='admin_dashboard'),
     path('admin-dashboard/members/', views.admin_member_overview, name='admin_member_overview'),
@@ -36,6 +38,10 @@ urlpatterns = [
     path('evidence/link/', views.evidence_link, name='evidence_link'),
     path('evidence/unlink/<int:link_pk>/', views.evidence_unlink, name='evidence_unlink'),
     path('evidence/upload/', views.evidence_upload_ajax, name='evidence_upload_ajax'),
+    # Organization document library
+    path('organization-documents/', views.organization_documents, name='organization_documents'),
+    path('organization-documents/<int:org_pk>/toggle-uploads/', views.organization_document_toggle_upload, name='organization_document_toggle_upload'),
+    path('organization-documents/<int:file_pk>/<str:action>/', views.organization_document_file, name='organization_document_file'),
     # Library
     path('library/', views.library_list, name='library_list'),
     path('library/doc/<int:doc_pk>/file/', views.document_file, name='document_file'),

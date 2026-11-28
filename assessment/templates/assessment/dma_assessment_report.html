@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}DMA Assessment Report{% endblock %}
+{% block content %}
+<div class="container-fluid py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div><h1 class="h3 mb-1">DMA Assessment Report</h1><p class="text-muted mb-0">Consolidated performance across the seven award categories.</p></div>
+    <form method="get" class="d-flex gap-2 align-items-center">
+      <label for="cycle" class="form-label mb-0">Award cycle</label>
+      <select id="cycle" name="cycle" class="form-select" onchange="this.form.submit()">
+        {% for item in cycles %}<option value="{{ item.pk }}" {% if cycle.pk == item.pk %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
+  {% if not cycle %}<div class="alert alert-info">No award cycle is available yet.</div>{% else %}
+  <div class="alert alert-light border small"><strong>Scoring note:</strong> Final scores use the final assessor stage stored in the system. Judge scores are used for organizations requiring judging; otherwise Secretariat scores are used. Missing scores display as “—”. Completion means the final assessment stage is marked complete. Award-category mapping uses the assigned questionnaire template/profile.</div>
+  <section class="mb-5">
+    <h2 class="h5 mb-3">Section 1: Overall Assessment Performance</h2>
+    <div class="table-responsive"><table class="table table-bordered table-striped align-middle">
+      <thead class="table-light"><tr><th>S/No</th><th>Award category</th><th class="text-end">Participants</th><th class="text-end">Assessments completed</th><th class="text-end">Completion rate</th></tr></thead>
+      <tbody>{% for g in groups %}<tr><td>{{ forloop.counter }}</td><td>{{ g.label }}</td><td class="text-end">{{ g.participants }}</td><td class="text-end">{{ g.completed }}</td><td class="text-end">{{ g.completion_rate|floatformat:1 }}%</td></tr>{% endfor %}</tbody>
+      <tfoot class="table-light fw-bold"><tr><td colspan="2">TOTAL</td><td class="text-end">{{ total_participants }}</td><td class="text-end">{{ total_completed }}</td><td class="text-end">{% if total_participants %}{{ total_completion_rate|floatformat:1 }}%{% else %}—{% endif %}</td></tr></tfoot>
+    </table></div>
+  </section>
+  <section class="mb-5">
+    <h2 class="h5 mb-3">Section 2: Detailed Results by Award Category</h2>
+    {% for g in groups %}<h3 class="h6 mt-4">{{ forloop.counter }}. {{ g.label }}</h3>
+    <div class="table-responsive mb-3"><table class="table table-sm table-bordered align-middle">
+      <thead class="table-light"><tr><th>Institution</th><th class="text-end">Final score (%)</th><th class="text-end">Rank</th></tr></thead>
+      <tbody>{% for row in g.ranked %}<tr><td>{{ row.organization.name }}</td><td class="text-end">{{ row.score|floatformat:2 }}</td><td class="text-end">{{ row.rank }}</td></tr>{% empty %}<tr><td colspan="3" class="text-muted text-center">No final assessment scores available.</td></tr>{% endfor %}</tbody>
+    </table></div>{% endfor %}
+  </section>
+  <section class="mb-5">
+    <h2 class="h5 mb-3">Section 3: Detailed Results by Assessment Dimensions</h2>
+    <p class="text-muted small">Dimension names and weights come from the assessment categories configured for each questionnaire template. Scores use final assessor marks.</p>
+    <div class="table-responsive"><table class="table table-sm table-bordered align-middle">
+      <thead class="table-light"><tr><th>Institution</th><th>Award category</th><th>Assessment dimension</th><th class="text-end">Configured weight</th><th class="text-end">Average score (%)</th></tr></thead>
+      <tbody>{% for row in dimension_rows %}<tr><td>{{ row.organization.name }}</td><td>{{ row.award_category }}</td><td>{{ row.dimension }}</td><td class="text-end">{% if row.weight %}{{ row.weight|floatformat:2 }}%{% else %}—{% endif %}</td><td class="text-end">{% if row.score != None %}{{ row.score|floatformat:2 }}{% else %}—{% endif %}</td></tr>{% empty %}<tr><td colspan="5" class="text-center text-muted">No assessment dimension results available.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+  {% if unmapped %}<section class="alert alert-warning"><h2 class="h6">Questionnaires not mapped to the seven award categories</h2><p class="small">These have not been silently assigned. Update their template name, code or assessment profile to match an award category.</p><ul class="mb-0">{% for q in unmapped %}<li>{{ q.organization.name }} — {{ q.template.name|default:"No template" }} ({{ q.organization.assessment_profile|default:"No profile" }})</li>{% endfor %}</ul></section>{% endif %}
+  {% endif %}
+</div>
+{% endblock %}
