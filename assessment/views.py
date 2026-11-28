@@ -2309,3 +2309,161 @@ def report_revoke(request, cycle_pk, q_pk):
     )
     messages.success(request, f'Report access revoked for {questionnaire.organization.name}.')
     return redirect('reports_cycle', cycle_pk=cycle_pk)
+
+
+# ── Organization document library ────────────────────────────────────────────
+
+_ORG_LIBRARY_ALLOWED_EXTENSIONS = {
+    '.pdf', '.doc', '.docx', '.xls', '.xlsx',
+    '.png', '.jpg', '.jpeg', '.txt', '.csv',
+}
+_ORG_LIBRARY_MAX_FILES = 20
+
+
+def _organization_library_profile(request):
+    profile = request.user.userprofile
+    if profile.role not in ('admin', 'member', 'verifier', 'judge'):
+        raise PermissionDenied
+    return profile
+
+
+@login_required
+def organization_documents(request):
+    """Members manage their own organization's files; admins/reviewers view all."""
+    from .models import OrganizationFile
+    from django.conf import settings
+    profile = _organization_library_profile(request)
+    org_id = request.GET.get('org') or request.POST.get('org')
+
+    if profile.role == 'member':
+        if not profile.organization_id:
+            raise PermissionDenied
+        organizations = Organization.objects.filter(pk=profile.organization_id)
+        selected_org = profile.organization
+        documents = OrganizationFile.objects.filter(organization=selected_org)
+    else:
+        organizations = Organization.objects.filter(is_active=True).order_by('name')
+        selected_org = get_object_or_404(Organization, pk=org_id) if org_id else None
+        documents = OrganizationFile.objects.all()
+        if selected_org:
+            documents = documents.filter(organization=selected_org)
+
+    documents = documents.select_related('organization', 'uploaded_by').order_by('-uploaded_at')
+    can_upload = profile.role in ('admin', 'member')
+
+    if request.method == 'POST' and request.POST.get('action') == 'upload':
+        if not can_upload:
+            raise PermissionDenied
+        target_org = profile.organization if profile.role == 'member' else get_object_or_404(
+            Organization, pk=request.POST.get('organization_id')
+        )
+        if not target_org.document_upload_enabled:
+            messages.error(request, 'Document uploads are disabled for this organization.')
+            return redirect('organization_documents')
+
+        uploaded_files = request.FILES.getlist('files')
+        if not uploaded_files:
+            messages.error(request, 'Select one or more files.')
+            return redirect('organization_documents')
+        if len(uploaded_files) > _ORG_LIBRARY_MAX_FILES:
+            messages.error(request, f'You can upload up to {_ORG_LIBRARY_MAX_FILES} files at once.')
+            return redirect('organization_documents')
+
+        from django.conf import settings
+        from .models import OrganizationFile
+        created, errors = 0, []
+        for uploaded in uploaded_files:
+            ext = _os.path.splitext(uploaded.name)[1].lower()
+            if ext not in _ORG_LIBRARY_ALLOWED_EXTENSIONS:
+                errors.append(f'{uploaded.name}: unsupported file type.')
+                continue
+            if uploaded.size <= 0 or uploaded.size > settings.EVIDENCE_MAX_FILE_BYTES:
+                errors.append(f'{uploaded.name}: file is empty or exceeds the configured size limit.')
+                continue
+            if ext in _FILE_SIGNATURES and not _content_matches_extension(uploaded):
+                errors.append(f'{uploaded.name}: file content does not match its extension.')
+                continue
+            safe_name = _re.sub(r'[^\\w.\\-]', '_', _os.path.basename(uploaded.name))
+            record = OrganizationFile(
+                organization=target_org,
+                title=_os.path.splitext(safe_name)[0][:255],
+                original_filename=_os.path.basename(uploaded.name)[:255],
+                file_size=uploaded.size,
+                content_type=getattr(uploaded, 'content_type', '') or '',
+                uploaded_by=request.user,
+            )
+            try:
+                record.file.save(safe_name, uploaded, save=True)
+                created += 1
+            except Exception:
+                errors.append(f'{uploaded.name}: upload failed. Please retry.')
+        if created:
+            messages.success(request, f'{created} file(s) uploaded successfully.')
+        for error in errors:
+            messages.error(request, error)
+        return redirect(
+            f"{reverse('organization_documents')}?org={target_org.pk}"
+            if profile.role == 'admin' else 'organization_documents'
+        )
+
+    return render(request, 'assessment/organization_documents.html', {
+        'documents': documents,
+        'organizations': organizations,
+        'selected_org': selected_org,
+        'can_upload': can_upload,
+        'can_manage_upload_setting': profile.role == 'admin',
+        'max_files': _ORG_LIBRARY_MAX_FILES,
+        'max_file_bytes': settings.EVIDENCE_MAX_FILE_BYTES,
+    })
+
+
+@login_required
+def organization_document_toggle_upload(request, org_pk):
+    if request.method != 'POST':
+        return JsonResponse({'ok': False, 'error': 'POST required.'}, status=405)
+    profile = _organization_library_profile(request)
+    if profile.role != 'admin':
+        raise PermissionDenied
+    org = get_object_or_404(Organization, pk=org_pk)
+    org.document_upload_enabled = not org.document_upload_enabled
+    org.save(update_fields=['document_upload_enabled'])
+    messages.success(
+        request,
+        f'Uploads {"enabled" if org.document_upload_enabled else "disabled"} for {org.name}.'
+    )
+    return redirect(f"{reverse('organization_documents')}?org={org.pk}")
+
+
+@login_required
+def organization_document_file(request, file_pk, action='preview'):
+    from .models import OrganizationFile
+    profile = _organization_library_profile(request)
+    document = get_object_or_404(
+        OrganizationFile.objects.select_related('organization'), pk=file_pk
+    )
+    if profile.role == 'member' and document.organization_id != profile.organization_id:
+        raise PermissionDenied
+    if action not in ('preview', 'download'):
+        raise Http404
+
+    preview_types = {
+        '.pdf': 'application/pdf', '.png': 'image/png',
+        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+        '.txt': 'text/plain', '.csv': 'text/csv',
+    }
+    ext = _os.path.splitext(document.original_filename)[1].lower()
+    content_type = preview_types.get(ext, 'application/octet-stream')
+    try:
+        file_handle = document.file.open('rb')
+    except (FileNotFoundError, OSError):
+        raise Http404('The stored file is unavailable.')
+
+    response = FileResponse(
+        file_handle,
+        as_attachment=(action == 'download' or ext not in preview_types),
+        filename=document.original_filename,
+        content_type=content_type,
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
