@@ -2329,28 +2329,73 @@ def _organization_library_profile(request):
 
 @login_required
 def organization_documents(request):
-    """Members manage their own organization's files; admins/reviewers view all."""
+    """Organization-scoped document library combining library uploads and criterion evidence.
+
+    Members can see documents belonging only to their own organization.
+    Admins, Secretariat (verifier) and Judges see documents grouped by organization.
+    """
     from .models import OrganizationFile
     from django.conf import settings
-    profile = _organization_library_profile(request)
-    org_id = request.GET.get('org') or request.POST.get('org')
+    from collections import OrderedDict
 
+    profile = _organization_library_profile(request)
     if profile.role == 'member':
         if not profile.organization_id:
             raise PermissionDenied
         organizations = Organization.objects.filter(pk=profile.organization_id)
         selected_org = profile.organization
-        documents = OrganizationFile.objects.filter(organization=selected_org)
+        visible_orgs = organizations
     else:
         organizations = Organization.objects.filter(is_active=True).order_by('name')
-        selected_org = get_object_or_404(Organization, pk=org_id) if org_id else None
-        documents = OrganizationFile.objects.all()
-        if selected_org:
-            documents = documents.filter(organization=selected_org)
+        org_id = request.GET.get('org') or request.POST.get('organization_id')
+        selected_org = get_object_or_404(organizations, pk=org_id) if org_id else None
+        visible_orgs = organizations.filter(pk=selected_org.pk) if selected_org else organizations
 
-    documents = documents.select_related('organization', 'uploaded_by').order_by('-uploaded_at')
+    org_ids = list(visible_orgs.values_list('pk', flat=True))
+    grouped = OrderedDict()
+    for org in visible_orgs:
+        grouped[org.pk] = {'organization': org, 'documents': [], 'count': 0}
+
+    # Documents uploaded through the Organization Document Library.
+    library_files = OrganizationFile.objects.filter(
+        organization_id__in=org_ids
+    ).select_related('organization', 'uploaded_by').order_by('-uploaded_at')
+
+    for doc in library_files:
+        grouped[doc.organization_id]['documents'].append({
+            'pk': doc.pk,
+            'source': 'library',
+            'filename': doc.original_filename or doc.title,
+            'uploaded_by': doc.uploaded_by.get_full_name() or doc.uploaded_by.username if doc.uploaded_by else 'Unknown',
+            'uploaded_at': doc.uploaded_at,
+            'size': doc.file_size,
+            'preview_url': reverse('organization_document_file', args=[doc.pk, 'preview']),
+            'download_url': reverse('organization_document_file', args=[doc.pk, 'download']),
+        })
+
+    # Existing questionnaire/criterion evidence documents are included as well.
+    evidence_files = EvidenceDocument.objects.filter(
+        organization_id__in=org_ids
+    ).select_related('organization', 'uploaded_by').order_by('-uploaded_at')
+
+    for doc in evidence_files:
+        grouped[doc.organization_id]['documents'].append({
+            'pk': doc.pk,
+            'source': 'evidence',
+            'filename': doc.original_filename or doc.title,
+            'uploaded_by': doc.uploaded_by.get_full_name() or doc.uploaded_by.username if doc.uploaded_by else 'Unknown',
+            'uploaded_at': doc.uploaded_at,
+            'size': doc.file_size,
+            'preview_url': reverse('organization_evidence_file', args=[doc.pk, 'preview']),
+            'download_url': reverse('organization_evidence_file', args=[doc.pk, 'download']),
+        })
+
+    for item in grouped.values():
+        item['documents'].sort(key=lambda x: x['uploaded_at'], reverse=True)
+        item['count'] = len(item['documents'])
+
+    # Members see only their own organization's list, not any other organization.
     can_upload = profile.role in ('admin', 'member')
-
     if request.method == 'POST' and request.POST.get('action') == 'upload':
         if not can_upload:
             raise PermissionDenied
@@ -2369,8 +2414,6 @@ def organization_documents(request):
             messages.error(request, f'You can upload up to {_ORG_LIBRARY_MAX_FILES} files at once.')
             return redirect('organization_documents')
 
-        from django.conf import settings
-        from .models import OrganizationFile
         created, errors = 0, []
         for uploaded in uploaded_files:
             ext = _os.path.splitext(uploaded.name)[1].lower()
@@ -2383,7 +2426,7 @@ def organization_documents(request):
             if ext in _FILE_SIGNATURES and not _content_matches_extension(uploaded):
                 errors.append(f'{uploaded.name}: file content does not match its extension.')
                 continue
-            safe_name = _re.sub(r'[^\\w.\\-]', '_', _os.path.basename(uploaded.name))
+            safe_name = _re.sub(r'[^\w.\-]', '_', _os.path.basename(uploaded.name))
             record = OrganizationFile(
                 organization=target_org,
                 title=_os.path.splitext(safe_name)[0][:255],
@@ -2401,20 +2444,52 @@ def organization_documents(request):
             messages.success(request, f'{created} file(s) uploaded successfully.')
         for error in errors:
             messages.error(request, error)
-        return redirect(
-            f"{reverse('organization_documents')}?org={target_org.pk}"
-            if profile.role == 'admin' else 'organization_documents'
-        )
+        return redirect('organization_documents')
 
+    can_manage_upload_setting = profile.role == 'admin'
     return render(request, 'assessment/organization_documents.html', {
-        'documents': documents,
+        'organization_groups': list(grouped.values()),
         'organizations': organizations,
         'selected_org': selected_org,
         'can_upload': can_upload,
-        'can_manage_upload_setting': profile.role == 'admin',
+        'can_manage_upload_setting': can_manage_upload_setting,
         'max_files': _ORG_LIBRARY_MAX_FILES,
         'max_file_bytes': settings.EVIDENCE_MAX_FILE_BYTES,
+        'is_member': profile.role == 'member',
     })
+
+
+@login_required
+def organization_evidence_file(request, doc_pk, action='preview'):
+    """Secure preview/download for legacy questionnaire evidence files."""
+    profile = _organization_library_profile(request)
+    document = get_object_or_404(EvidenceDocument.objects.select_related('organization'), pk=doc_pk)
+    if profile.role == 'member' and document.organization_id != profile.organization_id:
+        raise PermissionDenied
+    if action not in ('preview', 'download'):
+        raise Http404
+    if not document.file or not document.file.name:
+        raise Http404('The stored file is unavailable.')
+    ext = _os.path.splitext(document.original_filename or document.file.name)[1].lower()
+    preview_types = {
+        '.pdf': 'application/pdf', '.png': 'image/png',
+        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+        '.txt': 'text/plain', '.csv': 'text/csv',
+    }
+    content_type = preview_types.get(ext, 'application/octet-stream')
+    try:
+        handle = document.file.open('rb')
+    except (FileNotFoundError, OSError):
+        raise Http404('The stored file is unavailable.')
+    response = FileResponse(
+        handle,
+        as_attachment=(action == 'download' or ext not in preview_types),
+        filename=document.original_filename or document.title,
+        content_type=content_type,
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @login_required

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{% if is_member %}My Organization Documents{% else %}All Organization Documents{% endif %}{% endblock %}
+{% block content %}
+<div class="container-fluid py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+    <div>
+      <h2 class="mb-1">{% if is_member %}My Organization Documents{% else %}All Organization Documents{% endif %}</h2>
+      <p class="text-muted mb-0">Browse organization library uploads and questionnaire evidence. Expand an organization to view its files.</p>
+    </div>
+  </div>
+
+  {% if can_upload %}
+    {% if is_member and not selected_org.document_upload_enabled %}
+      <div class="alert alert-warning">Document uploads are currently disabled for your organization. You can still preview and download existing documents.</div>
+    {% elif not is_member and not selected_org %}
+      <div class="alert alert-info">Select an organization below to upload documents on its behalf.</div>
+    {% endif %}
+    {% if is_member or selected_org %}
+      {% if selected_org.document_upload_enabled or not is_member %}
+      <div class="card card-body mb-4">
+        <h5 class="mb-3">Document Library — Upload Multiple Files</h5>
+        <form method="post" enctype="multipart/form-data">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="upload">
+          {% if not is_member %}
+            <label class="form-label" for="organization_id">Organization</label>
+            <select class="form-select mb-3" name="organization_id" id="organization_id" required>
+              <option value="">Select organization</option>
+              {% for org in organizations %}<option value="{{ org.pk }}" {% if selected_org and selected_org.pk == org.pk %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+            </select>
+          {% else %}<div class="mb-2"><strong>Organization:</strong> {{ selected_org.name }}</div>{% endif %}
+          <input class="form-control" type="file" name="files" multiple required accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.txt,.csv">
+          <div class="form-text">Select up to {{ max_files }} files. Maximum per file: {{ max_file_bytes|filesizeformat }}.</div>
+          <button class="btn btn-primary mt-3" type="submit">Upload selected files</button>
+        </form>
+      </div>
+      {% endif %}
+    {% endif %}
+  {% endif %}
+
+  {% if can_manage_upload_setting and selected_org %}
+  <div class="card card-body mb-3">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div><strong>{{ selected_org.name }}</strong><div class="small text-muted">Uploads: {% if selected_org.document_upload_enabled %}<span class="text-success">Enabled</span>{% else %}<span class="text-danger">Disabled</span>{% endif %}</div></div>
+      <form method="post" action="{% url 'organization_document_toggle_upload' selected_org.pk %}">{% csrf_token %}<button class="btn btn-sm {% if selected_org.document_upload_enabled %}btn-outline-danger{% else %}btn-success{% endif %}">{% if selected_org.document_upload_enabled %}Disable uploads{% else %}Enable uploads{% endif %}</button></form>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if not is_member %}
+  <form method="get" class="card card-body mb-3">
+    <label class="form-label" for="org">Filter organization</label>
+    <div class="d-flex gap-2"><select class="form-select" name="org" id="org"><option value="">All organizations</option>{% for org in organizations %}<option value="{{ org.pk }}" {% if selected_org and selected_org.pk == org.pk %}selected{% endif %}>{{ org.name }}</option>{% endfor %}</select><button class="btn btn-outline-primary">Open organization</button></div>
+  </form>
+  {% endif %}
+
+  <div class="accordion" id="organizationDocumentAccordion">
+    {% for group in organization_groups %}
+      <div class="accordion-item mb-2 border rounded">
+        <h2 class="accordion-header" id="orgHeading{{ group.organization.pk }}">
+          <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#orgCollapse{{ group.organization.pk }}" aria-expanded="false" aria-controls="orgCollapse{{ group.organization.pk }}">
+            <span class="d-flex flex-wrap align-items-center justify-content-between w-100 me-3 gap-2"><strong>{{ group.organization.name }}</strong><span class="badge bg-secondary">{{ group.count }} documents</span></span>
+          </button>
+        </h2>
+        <div id="orgCollapse{{ group.organization.pk }}" class="accordion-collapse collapse" aria-labelledby="orgHeading{{ group.organization.pk }}" data-bs-parent="#organizationDocumentAccordion">
+          <div class="accordion-body p-0">
+            {% if can_manage_upload_setting %}
+            <div class="d-flex justify-content-end p-3 border-bottom"><form method="post" action="{% url 'organization_document_toggle_upload' group.organization.pk %}">{% csrf_token %}<button class="btn btn-sm {% if group.organization.document_upload_enabled %}btn-outline-danger{% else %}btn-success{% endif %}">{% if group.organization.document_upload_enabled %}Disable uploads{% else %}Enable uploads{% endif %}</button></form></div>
+            {% endif %}
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0">
+                <thead><tr><th>Document</th><th>Source</th><th>Uploaded by</th><th>Uploaded</th><th>Size</th><th>Actions</th></tr></thead>
+                <tbody>
+                {% for doc in group.documents %}
+                  <tr><td>{{ doc.filename }}</td><td>{% if doc.source == 'evidence' %}<span class="badge bg-info text-dark">Questionnaire evidence</span>{% else %}<span class="badge bg-primary">Document Library</span>{% endif %}</td><td>{{ doc.uploaded_by }}</td><td>{{ doc.uploaded_at|date:"d M Y H:i" }}</td><td>{{ doc.size|filesizeformat }}</td><td class="text-nowrap"><a class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener" href="{{ doc.preview_url }}">Preview</a> <a class="btn btn-sm btn-outline-secondary" href="{{ doc.download_url }}">Download</a></td></tr>
+                {% empty %}<tr><td colspan="6" class="text-center text-muted py-4">No documents registered for this organization.</td></tr>{% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% empty %}<div class="alert alert-info">No organizations are available.</div>{% endfor %}
+  </div>
+</div>
+{% endblock %}

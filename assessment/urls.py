@@ -42,6 +42,7 @@ urlpatterns = [
     path('organization-documents/', views.organization_documents, name='organization_documents'),
     path('organization-documents/<int:org_pk>/toggle-uploads/', views.organization_document_toggle_upload, name='organization_document_toggle_upload'),
     path('organization-documents/<int:file_pk>/<str:action>/', views.organization_document_file, name='organization_document_file'),
+    path('organization-evidence/<int:doc_pk>/<str:action>/', views.organization_evidence_file, name='organization_evidence_file'),
     # Library
     path('library/', views.library_list, name='library_list'),
     path('library/doc/<int:doc_pk>/file/', views.document_file, name='document_file'),
