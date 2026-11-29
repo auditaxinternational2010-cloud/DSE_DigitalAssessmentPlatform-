@@ -208,6 +208,10 @@ class Organization(models.Model):
         default=False,
         help_text='If enabled, this organization follows Member → Secretariat → Judges → Final Results.',
     )
+    document_upload_enabled = models.BooleanField(
+        default=True,
+        help_text='Allows this organization members to upload files to the organization document library.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

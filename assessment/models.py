@@ -372,3 +372,29 @@ def categories_for_org(cycle, org, *, is_active=True, questionnaire=None):
     if is_active:
         qs = qs.filter(is_active=True)
     return qs.order_by('order', 'name')
+
+
+
+class OrganizationFile(models.Model):
+    """Organization-wide document library, separate from criterion evidence links."""
+    organization = models.ForeignKey(
+        'accounts.Organization', on_delete=models.CASCADE,
+        related_name='organization_files',
+    )
+    title = models.CharField(max_length=255)
+    file = models.FileField(upload_to='organization_files/%Y/%m/')
+    original_filename = models.CharField(max_length=255)
+    file_size = models.PositiveIntegerField(default=0)
+    content_type = models.CharField(max_length=150, blank=True)
+    uploaded_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='organization_files_uploaded',
+    )
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-uploaded_at']
+        indexes = [models.Index(fields=['organization', '-uploaded_at'], name='assess_orgfi_organi_5a1b2c_idx')]
+
+    def __str__(self):
+        return f"{self.organization.name} — {self.original_filename}"
