@@ -12,29 +12,29 @@
   {% if can_upload %}
     {% if is_member and not selected_org.document_upload_enabled %}
       <div class="alert alert-warning">Document uploads are currently disabled for your organization. You can still preview and download existing documents.</div>
-    {% elif not is_member and not selected_org %}
-      <div class="alert alert-info">Select an organization below to upload documents on its behalf.</div>
-    {% endif %}
-    {% if is_member or selected_org %}
-      {% if selected_org.document_upload_enabled or not is_member %}
-      <div class="card card-body mb-4">
-        <h5 class="mb-3">Document Library — Upload Multiple Files</h5>
+    {% else %}
+      <div class="card card-body mb-4" id="document-upload">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <h5 class="mb-0">Upload Documents</h5>
+          <span class="text-muted small">Multiple files supported</span>
+        </div>
         <form method="post" enctype="multipart/form-data">
           {% csrf_token %}
           <input type="hidden" name="action" value="upload">
           {% if not is_member %}
-            <label class="form-label" for="organization_id">Organization</label>
+            <label class="form-label" for="organization_id">Choose organization</label>
             <select class="form-select mb-3" name="organization_id" id="organization_id" required>
               <option value="">Select organization</option>
               {% for org in organizations %}<option value="{{ org.pk }}" {% if selected_org and selected_org.pk == org.pk %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
             </select>
-          {% else %}<div class="mb-2"><strong>Organization:</strong> {{ selected_org.name }}</div>{% endif %}
+          {% else %}
+            <div class="mb-2"><strong>Organization:</strong> {{ selected_org.name }}</div>
+          {% endif %}
           <input class="form-control" type="file" name="files" multiple required accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.txt,.csv">
           <div class="form-text">Select up to {{ max_files }} files. Maximum per file: {{ max_file_bytes|filesizeformat }}.</div>
           <button class="btn btn-primary mt-3" type="submit">Upload selected files</button>
         </form>
       </div>
-      {% endif %}
     {% endif %}
   {% endif %}
 
@@ -69,11 +69,11 @@
             {% endif %}
             <div class="table-responsive">
               <table class="table table-hover align-middle mb-0">
-                <thead><tr><th>Document</th><th>Source</th><th>Uploaded by</th><th>Uploaded</th><th>Size</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Available document</th><th>Type</th><th>Size</th><th>Actions</th></tr></thead>
                 <tbody>
                 {% for doc in group.documents %}
-                  <tr><td>{{ doc.filename }}</td><td>{% if doc.source == 'evidence' %}<span class="badge bg-info text-dark">Questionnaire evidence</span>{% else %}<span class="badge bg-primary">Document Library</span>{% endif %}</td><td>{{ doc.uploaded_by }}</td><td>{{ doc.uploaded_at|date:"d M Y H:i" }}</td><td>{{ doc.size|filesizeformat }}</td><td class="text-nowrap"><a class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener" href="{{ doc.preview_url }}">Preview</a> <a class="btn btn-sm btn-outline-secondary" href="{{ doc.download_url }}">Download</a></td></tr>
-                {% empty %}<tr><td colspan="6" class="text-center text-muted py-4">No documents registered for this organization.</td></tr>{% endfor %}
+                  <tr><td>{{ doc.filename }}</td><td>{% if doc.source == 'evidence' %}<span class="badge bg-info text-dark">Questionnaire evidence</span>{% else %}<span class="badge bg-primary">Document Library</span>{% endif %}</td><td>{{ doc.size|filesizeformat }}</td><td class="text-nowrap"><a class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener" href="{{ doc.preview_url }}">Preview</a> <a class="btn btn-sm btn-outline-secondary" href="{{ doc.download_url }}">Download</a></td></tr>
+                {% empty %}<tr><td colspan="4" class="text-center text-muted py-4">No available physical documents for this organization.</td></tr>{% endfor %}
                 </tbody>
               </table>
             </div>

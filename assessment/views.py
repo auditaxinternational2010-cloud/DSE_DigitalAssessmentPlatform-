@@ -1219,11 +1219,67 @@ def _resolve_library_org(request):
 
 @login_required
 def library_list(request):
+    from .models import OrganizationFile
+    from django.conf import settings
+
     profile = request.user.userprofile
     if profile.role not in ('member', 'admin'):
         raise PermissionDenied
+
+    if request.method == 'POST' and request.POST.get('action') == 'upload_library_files':
+        if profile.role == 'member':
+            target_org = profile.organization
+            if not target_org:
+                raise PermissionDenied
+            if not target_org.document_upload_enabled:
+                messages.error(request, 'Document uploads are disabled for your organization.')
+                return redirect('library_list')
+        else:
+            target_org = get_object_or_404(Organization, pk=request.POST.get('organization_id'))
+
+        uploaded_files = request.FILES.getlist('files')
+        if not uploaded_files:
+            messages.error(request, 'Select one or more files.')
+            return redirect(f"{reverse('library_list')}?org={target_org.pk}")
+        if len(uploaded_files) > _ORG_LIBRARY_MAX_FILES:
+            messages.error(request, f'You can upload up to {_ORG_LIBRARY_MAX_FILES} files at once.')
+            return redirect(f"{reverse('library_list')}?org={target_org.pk}")
+
+        created, errors = 0, []
+        for uploaded in uploaded_files:
+            ext = _os.path.splitext(uploaded.name)[1].lower()
+            if ext not in _ORG_LIBRARY_ALLOWED_EXTENSIONS:
+                errors.append(f'{uploaded.name}: unsupported file type.')
+                continue
+            if uploaded.size <= 0 or uploaded.size > settings.EVIDENCE_MAX_FILE_BYTES:
+                errors.append(f'{uploaded.name}: file is empty or exceeds the configured size limit.')
+                continue
+            if ext in _FILE_SIGNATURES and not _content_matches_extension(uploaded):
+                errors.append(f'{uploaded.name}: file content does not match its extension.')
+                continue
+            safe_name = _re.sub(r'[^\w.\-]', '_', _os.path.basename(uploaded.name))
+            record = OrganizationFile(
+                organization=target_org,
+                title=_os.path.splitext(safe_name)[0][:255],
+                original_filename=_os.path.basename(uploaded.name)[:255],
+                file_size=uploaded.size,
+                content_type=getattr(uploaded, 'content_type', '') or '',
+                uploaded_by=request.user,
+            )
+            try:
+                record.file.save(safe_name, uploaded, save=True)
+                created += 1
+            except Exception:
+                errors.append(f'{uploaded.name}: upload failed. Please retry.')
+        if created:
+            messages.success(request, f'{created} file(s) uploaded successfully.')
+        for error in errors:
+            messages.error(request, error)
+        return redirect(f"{reverse('library_list')}?org={target_org.pk}")
+
     org = _resolve_library_org(request)
     documents = []
+    library_uploads = []
     quota_used = 0
     if org:
         documents = list(
@@ -1243,16 +1299,34 @@ def library_list(request):
             )
             .order_by('-uploaded_at')
         )
+        documents = [
+            item for item in documents
+            if _organization_file_is_available(item.file)
+        ]
         quota_used = (
             EvidenceDocument.objects
             .filter(organization=org)
             .aggregate(t=Sum('file_size'))['t'] or 0
         )
+        library_uploads = list(
+            OrganizationFile.objects.filter(organization=org).order_by('-uploaded_at')
+        )
+        library_uploads = [
+            item for item in library_uploads
+            if _organization_file_is_available(item.file)
+        ]
     from django.conf import settings
     from django.template.defaultfilters import filesizeformat
     return render(request, 'assessment/library_list.html', {
         'org': org,
         'documents': documents,
+        'library_uploads': library_uploads,
+        'can_upload_library': (
+            profile.role == 'admin' or
+            (profile.role == 'member' and org and org.document_upload_enabled)
+        ),
+        'max_files': _ORG_LIBRARY_MAX_FILES,
+        'max_file_bytes': settings.EVIDENCE_MAX_FILE_BYTES,
         'quota_used': quota_used,
         'quota_max': settings.EVIDENCE_MAX_QUOTA_BYTES,
         'all_orgs': Organization.objects.filter(is_active=True) if profile.role == 'admin' else None,
@@ -2327,6 +2401,17 @@ def _organization_library_profile(request):
     return profile
 
 
+
+
+def _organization_file_is_available(file_field):
+    """Return whether a FileField points to an object currently present in storage."""
+    try:
+        return bool(file_field and file_field.name and file_field.storage.exists(file_field.name))
+    except Exception:
+        # A storage outage should hide an unverified file, not break the whole listing.
+        return False
+
+
 @login_required
 def organization_documents(request):
     """Organization-scoped document library combining library uploads and criterion evidence.
@@ -2362,12 +2447,13 @@ def organization_documents(request):
     ).select_related('organization', 'uploaded_by').order_by('-uploaded_at')
 
     for doc in library_files:
+        # List only files that physically exist in the configured storage backend.
+        if not _organization_file_is_available(doc.file):
+            continue
         grouped[doc.organization_id]['documents'].append({
             'pk': doc.pk,
             'source': 'library',
             'filename': doc.original_filename or doc.title,
-            'uploaded_by': doc.uploaded_by.get_full_name() or doc.uploaded_by.username if doc.uploaded_by else 'Unknown',
-            'uploaded_at': doc.uploaded_at,
             'size': doc.file_size,
             'preview_url': reverse('organization_document_file', args=[doc.pk, 'preview']),
             'download_url': reverse('organization_document_file', args=[doc.pk, 'download']),
@@ -2379,19 +2465,19 @@ def organization_documents(request):
     ).select_related('organization', 'uploaded_by').order_by('-uploaded_at')
 
     for doc in evidence_files:
+        # Exclude database entries whose physical evidence file is missing.
+        if not _organization_file_is_available(doc.file):
+            continue
         grouped[doc.organization_id]['documents'].append({
             'pk': doc.pk,
             'source': 'evidence',
             'filename': doc.original_filename or doc.title,
-            'uploaded_by': doc.uploaded_by.get_full_name() or doc.uploaded_by.username if doc.uploaded_by else 'Unknown',
-            'uploaded_at': doc.uploaded_at,
             'size': doc.file_size,
             'preview_url': reverse('organization_evidence_file', args=[doc.pk, 'preview']),
             'download_url': reverse('organization_evidence_file', args=[doc.pk, 'download']),
         })
 
     for item in grouped.values():
-        item['documents'].sort(key=lambda x: x['uploaded_at'], reverse=True)
         item['count'] = len(item['documents'])
 
     # Members see only their own organization's list, not any other organization.
@@ -2402,7 +2488,7 @@ def organization_documents(request):
         target_org = profile.organization if profile.role == 'member' else get_object_or_404(
             Organization, pk=request.POST.get('organization_id')
         )
-        if not target_org.document_upload_enabled:
+        if profile.role == 'member' and not target_org.document_upload_enabled:
             messages.error(request, 'Document uploads are disabled for this organization.')
             return redirect('organization_documents')
 
@@ -2444,6 +2530,8 @@ def organization_documents(request):
             messages.success(request, f'{created} file(s) uploaded successfully.')
         for error in errors:
             messages.error(request, error)
+        if profile.role == 'admin':
+            return redirect(f"{reverse('organization_documents')}?org={target_org.pk}")
         return redirect('organization_documents')
 
     can_manage_upload_setting = profile.role == 'admin'

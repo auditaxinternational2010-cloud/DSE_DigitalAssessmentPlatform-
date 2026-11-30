@@ -34,6 +34,53 @@
   {% endif %}
 
   {% if org %}
+    {% if can_upload_library %}
+    <div class="card" style="padding:18px;margin-bottom:18px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <h3 style="margin:0;">Upload documents</h3>
+        <span class="t-muted">Select multiple files at once</span>
+      </div>
+      <form method="post" enctype="multipart/form-data" style="margin-top:14px;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="upload_library_files">
+        {% if request.user.userprofile.role == 'admin' %}
+          <input type="hidden" name="organization_id" value="{{ org.pk }}">
+          <div class="t-muted" style="margin-bottom:10px;">Organization: <strong>{{ org.name }}</strong></div>
+        {% else %}
+          <div class="t-muted" style="margin-bottom:10px;">Your organization: <strong>{{ org.name }}</strong></div>
+        {% endif %}
+        <input class="form-control" type="file" name="files" multiple required accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.txt,.csv">
+        <div class="t-muted" style="font-size:12px;margin-top:6px;">Up to {{ max_files }} files. Maximum per file: {{ max_file_bytes|filesizeformat }}.</div>
+        <button class="btn mt-3" type="submit">Upload selected files</button>
+      </form>
+    </div>
+    {% elif request.user.userprofile.role == 'member' %}
+      <div class="alert alert-warning">Document uploads are currently disabled for your organization.</div>
+    {% endif %}
+
+    {% if library_uploads %}
+    <div class="card" style="margin-bottom:18px;">
+      <div style="padding:16px 18px 0;"><h3>Organization Documents</h3></div>
+      <table class="table">
+        <thead><tr><th>File</th><th>Size</th><th></th></tr></thead>
+        <tbody>
+        {% for item in library_uploads %}
+          <tr>
+            <td style="font-weight:500;">{{ item.original_filename }}</td>
+            <td class="num">{{ item.file_size|filesizeformat }}</td>
+            <td style="text-align:right;white-space:nowrap;">
+              <a class="btn btn-sm" href="{% url 'organization_document_file' item.pk 'preview' %}" target="_blank" rel="noopener">Open</a>
+              <a class="btn btn-sm btn-ghost" href="{% url 'organization_document_file' item.pk 'download' %}">Download</a>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  {% endif %}
+
+  {% if org %}
   {% if documents %}
   <div class="card">
     <table class="table">
@@ -43,7 +90,6 @@
           <th>First uploaded in</th>
           <th>Criterion</th>
           <th>Size</th>
-          <th>Date</th>
           <th></th>
         </tr>
       </thead>
@@ -55,7 +101,6 @@
           <td class="num">{% if first %}{{ first.response.questionnaire.cycle.name }}{% else %}—{% endif %}</td>
           <td>{% if first %}{{ first.response.criterion.number }} · {{ first.response.criterion.name|truncatechars:40 }}{% else %}—{% endif %}</td>
           <td class="num">{{ doc.file_size|filesizeformat }}</td>
-          <td class="num">{{ doc.uploaded_at|date:"M j, Y" }}</td>
           <td style="text-align:right;white-space:nowrap;">
             <a class="btn btn-sm" href="{% url 'document_file' doc.id %}" target="_blank" rel="noopener">Open</a>
             <a class="btn btn-sm btn-ghost" href="{% url 'document_file' doc.id %}?download=1">Download</a>
