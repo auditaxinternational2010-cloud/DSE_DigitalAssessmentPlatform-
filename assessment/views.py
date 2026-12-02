@@ -1994,15 +1994,14 @@ def judge_questionnaire(request, pk):
             if action == 'submit':
                 # Submit means the judge is declaring this questionnaire complete.
                 # Require every non-numeric criterion to have a score.
-                saved_scores = {
-                    row.criterion_id: row.score for row in JudgeResponse.objects.filter(
-                        questionnaire=questionnaire, judge=request.user,
-                        criterion_id__in=scorable_ids, score__isnull=False,
-                    )
-                }
+                # Validate the exact values submitted in this request. The
+                # parsed values have already passed numeric, precision and
+                # maximum-weight checks above; re-querying the database here
+                # can incorrectly treat a valid just-entered score as missing
+                # when the saved response is not returned as expected.
                 invalid_weight_scores = [
                     c for c in criteria if c.id in scorable_ids
-                    and (saved_scores.get(c.id) is None or saved_scores[c.id] > c.weight)
+                    and (parsed_scores.get(c.id) is None or parsed_scores[c.id] > c.weight)
                 ]
                 if invalid_weight_scores:
                     first = invalid_weight_scores[0]
