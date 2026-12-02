@@ -358,6 +358,75 @@ def judges_report(request):
 
 
 @role_required('admin')
+def status_report(request):
+    """Matrix of judge submission status for every questionnaire released by Secretariat."""
+    open_cycle = AwardCycle.objects.filter(is_open=True).first()
+    judges = list(
+        User.objects.filter(userprofile__role='judge', is_active=True)
+        .order_by('last_name', 'first_name', 'username')
+    )
+    report_rows = []
+    eligible_questionnaires = []
+
+    if open_cycle:
+        candidates = list(
+            Questionnaire.objects.filter(
+                cycle=open_cycle,
+                is_submitted=True,
+                organization__requires_judging=True,
+            ).select_related('organization', 'template', 'cycle')
+            .order_by('template__name', 'organization__name')
+        )
+        coverage = questionnaire_coverage(candidates)
+        eligible_questionnaires = [
+            q for q in candidates
+            if coverage.get(q.pk, (0, 0))[1] > 0
+            and coverage.get(q.pk, (0, 0))[0] >= coverage.get(q.pk, (0, 0))[1]
+        ]
+
+    eligible_ids = [q.pk for q in eligible_questionnaires]
+    submitted_pairs = set(
+        StageSubmission.objects.filter(
+            questionnaire_id__in=eligible_ids,
+            stage='judge',
+            category__isnull=True,
+            submitted_at__isnull=False,
+            user__in=judges,
+        ).values_list('questionnaire_id', 'user_id')
+    )
+
+    total_received = len(submitted_pairs)
+    total_required = len(eligible_questionnaires) * len(judges)
+    total_remaining = max(total_required - total_received, 0)
+
+    for questionnaire in eligible_questionnaires:
+        judge_status = []
+        submitted_count = 0
+        for judge in judges:
+            is_submitted = (questionnaire.pk, judge.pk) in submitted_pairs
+            submitted_count += int(is_submitted)
+            judge_status.append({'judge': judge, 'submitted': is_submitted})
+        report_rows.append({
+            'questionnaire': questionnaire,
+            'organization': questionnaire.organization,
+            'template_name': questionnaire.template.name if questionnaire.template_id else 'General Questionnaire',
+            'judge_status': judge_status,
+            'submitted_count': submitted_count,
+            'remaining': max(len(judges) - submitted_count, 0),
+        })
+
+    return render(request, 'assessment/status_report.html', {
+        'open_cycle': open_cycle,
+        'judges': judges,
+        'rows': report_rows,
+        'total_secretariat_submitted': len(eligible_questionnaires),
+        'total_judge_submissions': total_received,
+        'total_remaining': total_remaining,
+        'total_required': total_required,
+    })
+
+
+@role_required('admin')
 def admin_judges_scores(request):
     """Show all judge marks and averages, grouped by template, organization and category."""
     open_cycle = AwardCycle.objects.filter(is_open=True).first()

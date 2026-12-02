@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Status Report{% endblock %}
+{% block breadcrumb_parent %}DSE Admin{% endblock %}
+{% block breadcrumb_current %}Status Report{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="page-head">
+    <div>
+      <h1 class="page-title t-display">Status Report</h1>
+      <div class="page-subtitle">Judge submission status for all questionnaire templates{% if open_cycle %} — {{ open_cycle.name }}{% endif %}</div>
+    </div>
+    <div><a href="{% url 'admin_dashboard' %}" class="btn btn-ghost">Back to Dashboard</a></div>
+  </div>
+
+  {% if open_cycle %}
+  <div class="stat-row" style="margin-bottom:24px;">
+    <div class="stat"><div class="stat-label">Secretariat-submitted questionnaires for judge review</div><div class="stat-value">{{ total_secretariat_submitted }}</div></div>
+    <div class="stat"><div class="stat-label">Judge submissions received</div><div class="stat-value">{{ total_judge_submissions }}</div></div>
+    <div class="stat"><div class="stat-label">Remaining judge submissions</div><div class="stat-value">{{ total_remaining }}</div></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><div class="card-title">Company and Judge Submission Matrix</div><span class="badge slate">{{ open_cycle.name }}</span></div>
+    <div class="card-body tight">
+      <div class="table-responsive">
+        <table class="table table-sm align-middle">
+          <thead><tr><th>Company name</th><th>Questionnaire template</th>{% for judge in judges %}<th class="text-center">{{ judge.get_full_name|default:judge.username }}</th>{% endfor %}<th class="text-end">Remaining</th></tr></thead>
+          <tbody>
+            {% for row in rows %}
+            <tr>
+              <td class="fw-semibold">{{ row.organization.name }}</td>
+              <td>{{ row.template_name }}</td>
+              {% for cell in row.judge_status %}
+                <td class="text-center">{% if cell.submitted %}<span class="text-success fw-bold" title="Submitted" aria-label="Submitted">✓</span>{% else %}<span class="text-danger fw-bold" title="Not submitted" aria-label="Not submitted">✗</span>{% endif %}</td>
+              {% endfor %}
+              <td class="text-end">{% if row.remaining %}<span class="badge amber">{{ row.remaining }}</span>{% else %}<span class="badge sage">0</span>{% endif %}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="{{ judges|length|add:3 }}" class="text-center text-muted py-4">No questionnaires have been fully submitted by Secretariat for judge review in this cycle.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="text-muted small mt-3 mb-0">Only member-submitted questionnaires for which all applicable Secretariat categories have been submitted are included. A check mark means the judge has formally submitted the questionnaire. Remaining counts only active judge accounts shown in this report.</p>
+    </div>
+  </div>
+  {% else %}<div class="alert alert-info">There is no open award cycle.</div>{% endif %}
+</div>
+{% endblock %}
