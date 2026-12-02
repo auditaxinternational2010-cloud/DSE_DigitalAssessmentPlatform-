@@ -373,12 +373,26 @@ def _build_status_report_data(open_cycle):
             ).select_related('organization', 'template', 'cycle')
             .order_by('template__name', 'organization__name')
         )
-        coverage = questionnaire_coverage(candidates)
-        eligible = [
-            q for q in candidates
-            if coverage.get(q.pk, (0, 0))[1] > 0
-            and coverage.get(q.pk, (0, 0))[0] >= coverage.get(q.pk, (0, 0))[1]
-        ]
+        # A questionnaire enters this report only after it has genuinely
+        # reached the Judges stage: the Member has submitted it, judging is
+        # required, and every applicable category has a formal Secretariat
+        # StageSubmission. Merely having responses/coverage is not sufficient.
+        from .models import categories_for_org
+        from .coverage import _submitted_category_ids
+
+        eligible = []
+        for questionnaire in candidates:
+            applicable_categories = list(categories_for_org(
+                questionnaire.cycle,
+                questionnaire.organization,
+                questionnaire=questionnaire,
+            ))
+            if not applicable_categories:
+                continue
+            submitted_category_ids = _submitted_category_ids(questionnaire)
+            required_category_ids = {category.pk for category in applicable_categories}
+            if required_category_ids.issubset(submitted_category_ids):
+                eligible.append(questionnaire)
 
     eligible_ids = [q.pk for q in eligible]
     submitted_pairs = set(
