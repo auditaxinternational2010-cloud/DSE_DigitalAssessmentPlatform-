@@ -12,6 +12,7 @@ urlpatterns = [
     path('admin-dashboard/judges-scores/', views.admin_judges_scores, name='admin_judges_scores'),
     path('admin-dashboard/judges-report/', views.judges_report, name='judges_report'),
     path('admin-dashboard/status-report/', views.status_report, name='status_report'),
+    path('admin-dashboard/status-report/export-excel/', views.export_status_report_excel, name='export_status_report_excel'),
     path('cycles/', views.cycle_list, name='cycle_list'),
     path('cycles/create/', views.cycle_create, name='cycle_create'),
     path('cycles/<int:pk>/', views.cycle_detail, name='cycle_detail'),

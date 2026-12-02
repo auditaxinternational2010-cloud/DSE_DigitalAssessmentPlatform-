@@ -357,17 +357,13 @@ def judges_report(request):
     })
 
 
-@role_required('admin')
-def status_report(request):
-    """Matrix of judge submission status for every questionnaire released by Secretariat."""
-    open_cycle = AwardCycle.objects.filter(is_open=True).first()
+def _build_status_report_data(open_cycle):
+    """Build template-separated status matrices for questionnaires released to Judges."""
     judges = list(
         User.objects.filter(userprofile__role='judge', is_active=True)
         .order_by('last_name', 'first_name', 'username')
     )
-    report_rows = []
-    eligible_questionnaires = []
-
+    eligible = []
     if open_cycle:
         candidates = list(
             Questionnaire.objects.filter(
@@ -378,52 +374,174 @@ def status_report(request):
             .order_by('template__name', 'organization__name')
         )
         coverage = questionnaire_coverage(candidates)
-        eligible_questionnaires = [
+        eligible = [
             q for q in candidates
             if coverage.get(q.pk, (0, 0))[1] > 0
             and coverage.get(q.pk, (0, 0))[0] >= coverage.get(q.pk, (0, 0))[1]
         ]
 
-    eligible_ids = [q.pk for q in eligible_questionnaires]
+    eligible_ids = [q.pk for q in eligible]
     submitted_pairs = set(
         StageSubmission.objects.filter(
             questionnaire_id__in=eligible_ids,
-            stage='judge',
-            category__isnull=True,
+            stage='judge', category__isnull=True,
             submitted_at__isnull=False,
             user__in=judges,
         ).values_list('questionnaire_id', 'user_id')
     )
 
-    total_received = len(submitted_pairs)
-    total_required = len(eligible_questionnaires) * len(judges)
-    total_remaining = max(total_required - total_received, 0)
+    grouped = {}
+    for questionnaire in eligible:
+        template_name = questionnaire.template.name if questionnaire.template_id else 'General Questionnaire'
+        grouped.setdefault(template_name, []).append(questionnaire)
 
-    for questionnaire in eligible_questionnaires:
-        judge_status = []
-        submitted_count = 0
-        for judge in judges:
-            is_submitted = (questionnaire.pk, judge.pk) in submitted_pairs
-            submitted_count += int(is_submitted)
-            judge_status.append({'judge': judge, 'submitted': is_submitted})
-        report_rows.append({
-            'questionnaire': questionnaire,
-            'organization': questionnaire.organization,
-            'template_name': questionnaire.template.name if questionnaire.template_id else 'General Questionnaire',
-            'judge_status': judge_status,
-            'submitted_count': submitted_count,
-            'remaining': max(len(judges) - submitted_count, 0),
+    template_reports = []
+    total_received = 0
+    total_required = 0
+    for template_name, questionnaires in grouped.items():
+        rows = []
+        template_received = 0
+        template_required = len(questionnaires) * len(judges)
+        for questionnaire in questionnaires:
+            cells = []
+            submitted_count = 0
+            for judge in judges:
+                is_submitted = (questionnaire.pk, judge.pk) in submitted_pairs
+                submitted_count += int(is_submitted)
+                cells.append({'judge': judge, 'submitted': is_submitted})
+            template_received += submitted_count
+            rows.append({
+                'questionnaire': questionnaire,
+                'organization': questionnaire.organization,
+                'judge_status': cells,
+                'submitted_count': submitted_count,
+                'remaining': max(len(judges) - submitted_count, 0),
+            })
+        template_reports.append({
+            'name': template_name,
+            'rows': rows,
+            'questionnaire_count': len(questionnaires),
+            'judge_submissions': template_received,
+            'remaining': max(template_required - template_received, 0),
+            'required': template_required,
         })
+        total_received += template_received
+        total_required += template_required
 
+    return {
+        'judges': judges,
+        'templates': template_reports,
+        'total_secretariat_submitted': len(eligible),
+        'total_judge_submissions': total_received,
+        'total_remaining': max(total_required - total_received, 0),
+        'total_required': total_required,
+    }
+
+
+@role_required('admin')
+def status_report(request):
+    """Show a separate judge-submission matrix for each questionnaire template."""
+    open_cycle = AwardCycle.objects.filter(is_open=True).first()
+    data = _build_status_report_data(open_cycle)
     return render(request, 'assessment/status_report.html', {
         'open_cycle': open_cycle,
-        'judges': judges,
-        'rows': report_rows,
-        'total_secretariat_submitted': len(eligible_questionnaires),
-        'total_judge_submissions': total_received,
-        'total_remaining': total_remaining,
-        'total_required': total_required,
+        **data,
     })
+
+
+@role_required('admin')
+def export_status_report_excel(request):
+    """Export the template-separated judge status matrices to an Excel workbook."""
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    from django.http import HttpResponse
+
+    open_cycle = AwardCycle.objects.filter(is_open=True).first()
+    data = _build_status_report_data(open_cycle)
+    wb = Workbook()
+    summary = wb.active
+    summary.title = 'Summary'
+    summary.append(['Judge Submission Status Report'])
+    summary.append(['Award cycle', open_cycle.name if open_cycle else 'No open cycle'])
+    summary.append(['Questionnaires submitted by Secretariat and released to Judges', data['total_secretariat_submitted']])
+    summary.append(['Judge submissions received', data['total_judge_submissions']])
+    summary.append(['Remaining judge submissions', data['total_remaining']])
+    summary.append([])
+    summary.append(['Questionnaire template', 'Questionnaires for judge review', 'Judge submissions received', 'Remaining submissions'])
+    for report in data['templates']:
+        summary.append([report['name'], report['questionnaire_count'], report['judge_submissions'], report['remaining']])
+
+    header_fill = PatternFill('solid', fgColor='D9EAF7')
+    title_fill = PatternFill('solid', fgColor='17365D')
+    thin_gray = Side(style='thin', color='D9E1F2')
+    for cell in summary[1]:
+        cell.font = Font(bold=True, color='FFFFFF', size=14)
+        cell.fill = title_fill
+    for row_num in (7,):
+        for cell in summary[row_num]:
+            cell.font = Font(bold=True)
+            cell.fill = header_fill
+    summary.column_dimensions['A'].width = 58
+    for col in ('B', 'C', 'D'):
+        summary.column_dimensions[col].width = 25
+    summary.freeze_panes = 'A8'
+
+    used_titles = {'Summary'}
+    for report in data['templates']:
+        raw_title = report['name'] or 'General'
+        base = ''.join(ch for ch in raw_title if ch not in '[]:*?/\\')[:31] or 'Template'
+        title = base
+        suffix = 2
+        while title in used_titles:
+            tail = f'_{suffix}'
+            title = base[:31-len(tail)] + tail
+            suffix += 1
+        used_titles.add(title)
+        ws = wb.create_sheet(title)
+        ws.append([f'{report["name"]} — Judge Submission Status'])
+        ws.append(['Questionnaires submitted by Secretariat and released to Judges', report['questionnaire_count']])
+        ws.append(['Judge submissions received', report['judge_submissions']])
+        ws.append(['Remaining submissions', report['remaining']])
+        ws.append([])
+        headers = ['Company name'] + [j.get_full_name().strip() or j.username for j in data['judges']] + ['Remaining']
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True, color='FFFFFF', size=13)
+            cell.fill = title_fill
+        for cell in ws[6]:
+            cell.font = Font(bold=True)
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        for row in report['rows']:
+            values = [row['organization'].name]
+            values.extend('✓' if cell['submitted'] else '✗' for cell in row['judge_status'])
+            values.append(row['remaining'])
+            ws.append(values)
+            for cell in ws[ws.max_row][1:-1]:
+                cell.alignment = Alignment(horizontal='center')
+                cell.font = Font(color='008000' if cell.value == '✓' else 'C00000', bold=True)
+            ws.cell(ws.max_row, len(headers)).alignment = Alignment(horizontal='center')
+        ws.column_dimensions['A'].width = 38
+        for col_idx in range(2, len(headers)+1):
+            ws.column_dimensions[get_column_letter(col_idx)].width = 20
+        ws.freeze_panes = 'B7'
+        ws.auto_filter.ref = f'A6:{get_column_letter(len(headers))}{ws.max_row}'
+        for row in ws.iter_rows(min_row=7):
+            for cell in row:
+                cell.border = Border(bottom=thin_gray)
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    filename = 'judge_status_report.xlsx'
+    response = HttpResponse(
+        output.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
 
 
 @role_required('admin')
