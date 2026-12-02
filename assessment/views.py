@@ -2007,7 +2007,9 @@ def judge_questionnaire(request, pk):
         )
     )
     crit_ids = [c.id for c in criteria]
-    scorable_ids = [c.id for c in criteria if not c.is_numeric]
+    # Judge Score is required for every criterion shown on the Judge form.
+    # Criterion.is_numeric controls the member response type, not Judge scoring.
+    scorable_ids = [c.id for c in criteria]
 
     member_map = {
         r.criterion_id: r for r in
@@ -2047,7 +2049,7 @@ def judge_questionnaire(request, pk):
         for criterion in criteria:
             score_raw = request.POST.get(f'judge_score_{criterion.id}', '').strip()
             score = None
-            if not criterion.is_numeric and score_raw:
+            if score_raw:
                 try:
                     score = Decimal(score_raw)
                 except (InvalidOperation, ValueError, TypeError):
@@ -2066,6 +2068,25 @@ def judge_questionnaire(request, pk):
             excel_error = _validate_judge_excel_upload(request.FILES.get(f'judge_excel_{criterion.id}'))
             if excel_error:
                 messages.error(request, excel_error)
+                return redirect('judge_questionnaire', pk=pk)
+
+        # Check completeness BEFORE writing anything. The Judge form renders a
+        # score input for every applicable criterion, including numeric-response
+        # criteria. Do not let is_numeric suppress Judge scoring validation.
+        if action == 'submit':
+            invalid_weight_scores = [
+                c for c in criteria
+                if c.id in scorable_ids
+                and (parsed_scores.get(c.id) is None or parsed_scores[c.id] > c.weight)
+            ]
+            if invalid_weight_scores:
+                first = invalid_weight_scores[0]
+                messages.error(
+                    request,
+                    f'Judge Score is missing or invalid for criterion {first.number} '
+                    f'(Category: {first.category.name}; criterion ID: {first.pk}; '
+                    f'assigned weight: {first.weight}). Enter a value from 0 up to the assigned weight.'
+                )
                 return redirect('judge_questionnaire', pk=pk)
 
         saved_count = 0
@@ -2096,24 +2117,6 @@ def judge_questionnaire(request, pk):
                 saved_count += 1
 
             if action == 'submit':
-                # Submit means the judge is declaring this questionnaire complete.
-                # Require every non-numeric criterion to have a score.
-                # Validate the exact values submitted in this request. The
-                # parsed values have already passed numeric, precision and
-                # maximum-weight checks above; re-querying the database here
-                # can incorrectly treat a valid just-entered score as missing
-                # when the saved response is not returned as expected.
-                invalid_weight_scores = [
-                    c for c in criteria if c.id in scorable_ids
-                    and (parsed_scores.get(c.id) is None or parsed_scores[c.id] > c.weight)
-                ]
-                if invalid_weight_scores:
-                    first = invalid_weight_scores[0]
-                    messages.error(
-                        request,
-                        f'Please enter a Judge Score equal to or less than the assigned weight for every criterion. First incomplete/invalid criterion: {first.number}.'
-                    )
-                    return redirect('judge_questionnaire', pk=pk)
                 judge_submission.submitted_at = timezone.now()
                 judge_submission.save(update_fields=['submitted_at', 'updated_at'])
 
@@ -2157,7 +2160,9 @@ def judge_questionnaire(request, pk):
             'links': member_resp.evidence_links.all() if member_resp else [],
         })
 
-    scorable_ids = [c.id for c in criteria if not c.is_numeric]
+    # Judge Score is required for every criterion shown on the Judge form.
+    # Criterion.is_numeric controls the member response type, not Judge scoring.
+    scorable_ids = [c.id for c in criteria]
     my_scored = JudgeResponse.objects.filter(
         questionnaire=questionnaire, judge=request.user,
         criterion_id__in=scorable_ids, score__isnull=False,
