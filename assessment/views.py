@@ -357,6 +357,110 @@ def judges_report(request):
     })
 
 
+@role_required('admin')
+def admin_judge_submission_management(request):
+    """Allow administrators to mark a judge questionnaire submitted or reopen it."""
+    open_cycle = AwardCycle.objects.filter(is_open=True).first()
+    judges = list(User.objects.filter(
+        userprofile__role='judge', is_active=True
+    ).order_by('last_name', 'first_name', 'username'))
+
+    if request.method == 'POST':
+        if not open_cycle:
+            messages.error(request, 'There is no open award cycle. Judge submissions cannot be changed.')
+            return redirect('admin_judge_submission_management')
+        questionnaire = get_object_or_404(
+            Questionnaire.objects.select_related('organization', 'cycle'),
+            pk=request.POST.get('questionnaire_id'), cycle=open_cycle,
+            is_submitted=True, organization__requires_judging=True,
+        )
+        judge = get_object_or_404(User, pk=request.POST.get('judge_id'), userprofile__role='judge')
+        action = request.POST.get('action')
+
+        # Only questionnaires released to Judges after Secretariat completion
+        # are eligible for administrative submission management.
+        covered, total = questionnaire_coverage([questionnaire]).get(questionnaire.pk, (0, 0))
+        if total <= 0 or covered < total:
+            messages.error(request, 'This questionnaire has not completed Secretariat assessment and is not yet eligible for Judge submission management.')
+            return redirect('admin_judge_submission_management')
+
+        with transaction.atomic():
+            submission, _ = StageSubmission.objects.get_or_create(
+                questionnaire=questionnaire, user=judge,
+                stage='judge', category=None,
+            )
+            was_submitted = submission.submitted_at is not None
+            if action == 'submit':
+                if was_submitted:
+                    messages.info(request, 'This Judge questionnaire is already marked as submitted.')
+                else:
+                    submission.submitted_at = timezone.now()
+                    submission.save(update_fields=['submitted_at', 'updated_at'])
+                    AuditLog.log(
+                        request, 'questionnaire.submitted',
+                        f'Administrator marked Judge questionnaire as submitted for judge {judge.username}.',
+                        object_repr=str(questionnaire), object_type='StageSubmission',
+                        object_id=submission.pk, organization=questionnaire.organization,
+                    )
+                    messages.success(request, f'Questionnaire marked as submitted for {judge.get_full_name() or judge.username}. Existing scores and comments were preserved.')
+            elif action == 'unsubmit':
+                if not was_submitted:
+                    messages.info(request, 'This Judge questionnaire is already not submitted.')
+                else:
+                    submission.submitted_at = None
+                    submission.save(update_fields=['submitted_at', 'updated_at'])
+                    AuditLog.log(
+                        request, 'request.reopened',
+                        f'Administrator reopened Judge questionnaire for judge {judge.username}.',
+                        object_repr=str(questionnaire), object_type='StageSubmission',
+                        object_id=submission.pk, organization=questionnaire.organization,
+                    )
+                    messages.success(request, f'Questionnaire reopened for {judge.get_full_name() or judge.username}. Existing scores and comments were preserved.')
+            else:
+                messages.error(request, 'Invalid administrative action.')
+        return redirect('admin_judge_submission_management')
+
+    eligible = []
+    if open_cycle:
+        candidates = list(Questionnaire.objects.filter(
+            cycle=open_cycle, is_submitted=True,
+            organization__requires_judging=True,
+        ).select_related('organization', 'template').order_by(
+            'template__name', 'organization__name'
+        ))
+        coverage_map = questionnaire_coverage(candidates)
+        eligible = [q for q in candidates if (
+            coverage_map.get(q.pk, (0, 0))[1] > 0 and
+            coverage_map.get(q.pk, (0, 0))[0] >= coverage_map.get(q.pk, (0, 0))[1]
+        )]
+
+    submission_map = {
+        (item.questionnaire_id, item.user_id): item
+        for item in StageSubmission.objects.filter(
+            questionnaire__in=eligible, stage='judge', category__isnull=True,
+            user__in=judges,
+        )
+    }
+    rows = []
+    for questionnaire in eligible:
+        for judge in judges:
+            submission = submission_map.get((questionnaire.pk, judge.pk))
+            rows.append({
+                'questionnaire': questionnaire,
+                'judge': judge,
+                'submission': submission,
+                'is_submitted': bool(submission and submission.submitted_at),
+                'submitted_at': submission.submitted_at if submission else None,
+            })
+
+    return render(request, 'assessment/admin_judge_submission_management.html', {
+        'open_cycle': open_cycle,
+        'rows': rows,
+        'eligible_count': len(eligible),
+        'judge_count': len(judges),
+    })
+
+
 def _build_status_report_data(open_cycle):
     """Build template-separated status matrices for questionnaires released to Judges."""
     judges = list(

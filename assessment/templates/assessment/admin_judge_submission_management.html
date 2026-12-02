@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Admin Judge Submission Management{% endblock %}
+{% block breadcrumb_parent %}DSE Admin{% endblock %}
+{% block breadcrumb_current %}Judge Submission Management{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="page-head">
+    <div><h1 class="page-title t-display">Judge Submission Management</h1>
+      <div class="page-subtitle">Administratively submit or reopen individual Judge questionnaires without deleting saved scores, comments or attachments.</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><a href="{% url 'judges_report' %}" class="btn btn-ghost">Judges Progress Report</a><a href="{% url 'admin_dashboard' %}" class="btn btn-ghost">Back to Dashboard</a></div>
+  </div>
+  {% if open_cycle %}
+  <div class="stat-row" style="margin-bottom:20px;">
+    <div class="stat"><div class="stat-label">Open Cycle</div><div class="stat-value" style="font-size:18px;">{{ open_cycle.name }}</div></div>
+    <div class="stat"><div class="stat-label">Eligible Questionnaires</div><div class="stat-value">{{ eligible_count }}</div></div>
+    <div class="stat"><div class="stat-label">Active Judges</div><div class="stat-value">{{ judge_count }}</div></div>
+  </div>
+  <div class="card"><div class="card-head"><div class="card-title">Individual Judge Submission Status</div><span class="badge slate">{{ rows|length }} records</span></div>
+    <div class="card-body tight"><div class="table-responsive"><table class="table">
+      <thead><tr><th>Questionnaire Template</th><th>Organization</th><th>Judge</th><th>Status</th><th>Submitted At</th><th>Admin Action</th></tr></thead>
+      <tbody>{% for row in rows %}<tr>
+        <td>{{ row.questionnaire.template.name|default:"Questionnaire" }}</td>
+        <td>{{ row.questionnaire.organization.name }}</td>
+        <td>{{ row.judge.get_full_name|default:row.judge.username }}</td>
+        <td>{% if row.is_submitted %}<span class="badge sage">Submitted</span>{% else %}<span class="badge amber">Not submitted</span>{% endif %}</td>
+        <td>{% if row.submitted_at %}{{ row.submitted_at|date:"d M Y H:i" }}{% else %}—{% endif %}</td>
+        <td><form method="post" style="display:flex;gap:6px;flex-wrap:wrap;">{% csrf_token %}
+          <input type="hidden" name="questionnaire_id" value="{{ row.questionnaire.pk }}"><input type="hidden" name="judge_id" value="{{ row.judge.pk }}">
+          {% if row.is_submitted %}<button type="submit" name="action" value="unsubmit" class="btn btn-ghost btn-sm" onclick="return confirm('Unsubmit this Judge questionnaire? Existing scores and comments will be kept.');">Unsubmit / Reopen</button>
+          {% else %}<button type="submit" name="action" value="submit" class="btn btn-primary btn-sm" onclick="return confirm('Mark this Judge questionnaire as submitted? This administrative override does not create missing scores.');">Mark as Submitted</button>{% endif %}
+        </form></td>
+      </tr>{% empty %}<tr><td colspan="6" class="text-center text-muted py-4">No questionnaires are currently eligible. A questionnaire must be submitted by the Member and fully completed by Secretariat before it appears here.</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="text-muted small mt-3 mb-0">Important: Mark as Submitted changes the Judge's submission status only; it does not create or validate missing scores. Unsubmit clears only the submission timestamp. All saved Judge scores, comments and attachments remain intact. Actions are recorded in the audit log.</p>
+    </div></div>
+  {% else %}<div class="card"><div class="card-body">There is no open award cycle. Open the relevant cycle before managing Judge submissions.</div></div>{% endif %}
+</div>
+{% endblock %}

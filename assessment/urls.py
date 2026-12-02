@@ -11,6 +11,7 @@ urlpatterns = [
     path('admin-dashboard/judges/', views.admin_judges_overview, name='admin_judges_overview'),
     path('admin-dashboard/judges-scores/', views.admin_judges_scores, name='admin_judges_scores'),
     path('admin-dashboard/judges-report/', views.judges_report, name='judges_report'),
+    path('admin-dashboard/judge-submissions/', views.admin_judge_submission_management, name='admin_judge_submission_management'),
     path('admin-dashboard/status-report/', views.status_report, name='status_report'),
     path('admin-dashboard/status-report/export-excel/', views.export_status_report_excel, name='export_status_report_excel'),
     path('cycles/', views.cycle_list, name='cycle_list'),

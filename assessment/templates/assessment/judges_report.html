@@ -12,7 +12,7 @@
         {% if open_cycle %}{{ open_cycle.name }} — judge progress for questionnaires fully submitted by Secretariat.{% else %}There is no open award cycle.{% endif %}
       </div>
     </div>
-    <div><a href="{% url 'admin_dashboard' %}" class="btn btn-ghost">Back to Dashboard</a></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><a href="{% url 'admin_judge_submission_management' %}" class="btn btn-primary">Manage Judge Submissions</a><a href="{% url 'admin_dashboard' %}" class="btn btn-ghost">Back to Dashboard</a></div>
   </div>
 
   {% if open_cycle %}
