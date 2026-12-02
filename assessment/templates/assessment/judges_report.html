@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Judges Progress Report{% endblock %}
+{% block breadcrumb_parent %}DSE Admin{% endblock %}
+{% block breadcrumb_current %}Judges Progress Report{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-head">
+    <div>
+      <h1 class="page-title t-display">Judges Progress Report</h1>
+      <div class="page-subtitle">
+        {% if open_cycle %}{{ open_cycle.name }} — judge progress for questionnaires fully submitted by Secretariat.{% else %}There is no open award cycle.{% endif %}
+      </div>
+    </div>
+    <div><a href="{% url 'admin_dashboard' %}" class="btn btn-ghost">Back to Dashboard</a></div>
+  </div>
+
+  {% if open_cycle %}
+  <div class="stat-row" style="margin-bottom:24px;">
+    <div class="stat">
+      <div class="stat-label">Eligible Questionnaires</div>
+      <div class="stat-value">{{ total_eligible }}</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">Active Judges</div>
+      <div class="stat-value">{{ rows|length }}</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div class="card-title">Judge Questionnaire Progress</div>
+      <span class="badge slate">{{ open_cycle.name }}</span>
+    </div>
+    <div class="card-body tight">
+      <div class="table-responsive">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Judge Name</th>
+              <th class="text-end">Questionnaires Reviewed</th>
+              <th class="text-end">Questionnaires Submitted</th>
+              <th class="text-end">Questionnaires Completed</th>
+              <th class="text-end">Remaining to Complete</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+            <tr>
+              <td style="font-weight:600;">{{ row.judge.get_full_name|default:row.judge.username }}</td>
+              <td class="text-end">{{ row.reviewed }}</td>
+              <td class="text-end">{{ row.submitted }}</td>
+              <td class="text-end"><span class="badge sage">{{ row.completed }}</span></td>
+              <td class="text-end">
+                {% if row.remaining %}
+                  <span class="badge amber">{{ row.remaining }}</span>
+                {% else %}
+                  <span class="badge sage">0</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-4">No active judge accounts found.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="text-muted small mt-3 mb-0">
+        Only questionnaires submitted by Members and fully submitted by Secretariat are counted.
+        “Reviewed” means the judge has saved at least one judge response. “Submitted” means the judge has submitted the questionnaire.
+        “Completed” means the judge has submitted it and has a score saved for every applicable non-numeric criterion.
+        “Remaining” is the number of eligible questionnaires not yet completed by that judge.
+      </p>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

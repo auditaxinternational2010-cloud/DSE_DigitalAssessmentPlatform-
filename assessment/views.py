@@ -271,6 +271,92 @@ def admin_judges_overview(request):
     })
 
 
+
+
+@role_required('admin')
+def judges_report(request):
+    """Admin report of judge progress, limited to questionnaires fully submitted by Secretariat."""
+    open_cycle = AwardCycle.objects.filter(is_open=True).first()
+    judges = list(
+        User.objects.filter(userprofile__role='judge', is_active=True)
+        .order_by('last_name', 'first_name', 'username')
+    )
+    eligible_questionnaires = []
+    if open_cycle:
+        candidates = list(
+            Questionnaire.objects.filter(
+                cycle=open_cycle,
+                is_submitted=True,
+                organization__requires_judging=True,
+            ).select_related('organization', 'template', 'cycle')
+            .order_by('organization__name', 'template__name')
+        )
+        coverage = questionnaire_coverage(candidates)
+        for questionnaire in candidates:
+            covered, total = coverage.get(questionnaire.pk, (0, 0))
+            # A questionnaire becomes available to Judges only after every
+            # applicable Secretariat category has been submitted.
+            if total > 0 and covered >= total:
+                criteria_ids = set(Criterion.objects.filter(
+                    category__in=_categories_for_questionnaire(questionnaire),
+                    category__is_active=True,
+                    is_active=True,
+                    is_numeric=False,
+                ).values_list('id', flat=True))
+                if criteria_ids:
+                    eligible_questionnaires.append((questionnaire, criteria_ids))
+
+    eligible_ids = [q.pk for q, _ in eligible_questionnaires]
+    required_by_questionnaire = {q.pk: criteria for q, criteria in eligible_questionnaires}
+    submissions = set(
+        StageSubmission.objects.filter(
+            questionnaire_id__in=eligible_ids,
+            stage='judge',
+            category__isnull=True,
+            submitted_at__isnull=False,
+        ).values_list('user_id', 'questionnaire_id')
+    )
+    reviewed_pairs = set(
+        JudgeResponse.objects.filter(
+            questionnaire_id__in=eligible_ids,
+        ).values_list('judge_id', 'questionnaire_id')
+    )
+    scored_pairs = {}
+    for judge_id, questionnaire_id, criterion_id in JudgeResponse.objects.filter(
+        questionnaire_id__in=eligible_ids,
+        score__isnull=False,
+    ).values_list('judge_id', 'questionnaire_id', 'criterion_id'):
+        scored_pairs.setdefault((judge_id, questionnaire_id), set()).add(criterion_id)
+
+    rows = []
+    total_eligible = len(eligible_questionnaires)
+    for judge in judges:
+        reviewed = submitted = completed = 0
+        for questionnaire, required_criteria in eligible_questionnaires:
+            key = (judge.pk, questionnaire.pk)
+            if key in reviewed_pairs:
+                reviewed += 1
+            if key in submissions:
+                submitted += 1
+            if key in submissions and required_criteria.issubset(
+                scored_pairs.get(key, set())
+            ):
+                completed += 1
+        rows.append({
+            'judge': judge,
+            'reviewed': reviewed,
+            'submitted': submitted,
+            'completed': completed,
+            'remaining': max(total_eligible - completed, 0),
+        })
+
+    return render(request, 'assessment/judges_report.html', {
+        'open_cycle': open_cycle,
+        'rows': rows,
+        'total_eligible': total_eligible,
+    })
+
+
 @role_required('admin')
 def admin_judges_scores(request):
     """Show all judge marks and averages, grouped by template, organization and category."""
