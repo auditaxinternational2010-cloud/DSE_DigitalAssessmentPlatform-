@@ -375,7 +375,14 @@ def admin_judge_submission_management(request):
             is_submitted=True, organization__requires_judging=True,
         )
         judge = get_object_or_404(User, pk=request.POST.get('judge_id'), userprofile__role='judge')
+<<<<<<< HEAD
         action = request.POST.get('action')
+=======
+        # Accept both the original and explicit admin_action button field.
+        # Some browsers/templates may omit the submit-button name/value; in
+        # that case infer the intended toggle from the current submission state.
+        action = (request.POST.get('admin_action') or request.POST.get('action') or '').strip().lower()
+>>>>>>> 1407529 (Fix admin judge submission actions)
 
         # Only questionnaires released to Judges after Secretariat completion
         # are eligible for administrative submission management.
@@ -390,6 +397,11 @@ def admin_judge_submission_management(request):
                 stage='judge', category=None,
             )
             was_submitted = submission.submitted_at is not None
+<<<<<<< HEAD
+=======
+            if not action:
+                action = 'unsubmit' if was_submitted else 'submit'
+>>>>>>> 1407529 (Fix admin judge submission actions)
             if action == 'submit':
                 if was_submitted:
                     messages.info(request, 'This Judge questionnaire is already marked as submitted.')

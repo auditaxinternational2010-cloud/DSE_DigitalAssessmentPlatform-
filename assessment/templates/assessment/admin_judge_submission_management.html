@@ -27,8 +27,13 @@
         <td>{% if row.submitted_at %}{{ row.submitted_at|date:"d M Y H:i" }}{% else %}—{% endif %}</td>
         <td><form method="post" style="display:flex;gap:6px;flex-wrap:wrap;">{% csrf_token %}
           <input type="hidden" name="questionnaire_id" value="{{ row.questionnaire.pk }}"><input type="hidden" name="judge_id" value="{{ row.judge.pk }}">
+<<<<<<< HEAD
           {% if row.is_submitted %}<button type="submit" name="action" value="unsubmit" class="btn btn-ghost btn-sm" onclick="return confirm('Unsubmit this Judge questionnaire? Existing scores and comments will be kept.');">Unsubmit / Reopen</button>
           {% else %}<button type="submit" name="action" value="submit" class="btn btn-primary btn-sm" onclick="return confirm('Mark this Judge questionnaire as submitted? This administrative override does not create missing scores.');">Mark as Submitted</button>{% endif %}
+=======
+          {% if row.is_submitted %}<button type="submit" name="admin_action" value="unsubmit" class="btn btn-ghost btn-sm" onclick="return confirm('Unsubmit this Judge questionnaire? Existing scores and comments will be kept.');">Unsubmit / Reopen</button>
+          {% else %}<button type="submit" name="admin_action" value="submit" class="btn btn-primary btn-sm" onclick="return confirm('Mark this Judge questionnaire as submitted? This administrative override does not create missing scores.');">Mark as Submitted</button>{% endif %}
+>>>>>>> 1407529 (Fix admin judge submission actions)
         </form></td>
       </tr>{% empty %}<tr><td colspan="6" class="text-center text-muted py-4">No questionnaires are currently eligible. A questionnaire must be submitted by the Member and fully completed by Secretariat before it appears here.</td></tr>{% endfor %}</tbody>
     </table></div>
