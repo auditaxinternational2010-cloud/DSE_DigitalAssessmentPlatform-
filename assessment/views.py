@@ -946,6 +946,7 @@ def export_dma_winners_excel(request):
 def export_dma_winners_judges_comments_excel(request):
     """Export criterion-level comments from submitted judges for the top 3 organizations per template."""
     from io import BytesIO
+    from django.http import HttpResponse
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
