@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.shortcuts import render, redirect
 from django.utils.http import urlencode
 from accounts.decorators import role_required
-from .models import AwardCycle, Questionnaire, Criterion, JudgeResponse, VerifierResponse, AssessmentCategory
+from .models import AwardCycle, Questionnaire, Criterion, JudgeResponse, VerifierResponse, AssessmentCategory, StageSubmission
 
 
 DMA_AWARD_GROUPS = [
@@ -52,16 +52,17 @@ def _dma_score(questionnaire, category=None):
     if not criterion_ids:
         return None
 
-    if questionnaire.organization.requires_judging:
-        rows = JudgeResponse.objects.filter(
-            questionnaire=questionnaire, criterion_id__in=criterion_ids,
-            score__isnull=False
-        ).values("criterion_id", "score")
-    else:
-        rows = VerifierResponse.objects.filter(
-            questionnaire=questionnaire, criterion_id__in=criterion_ids,
-            score__isnull=False
-        ).values("criterion_id", "score")
+    submitted_judge_ids = StageSubmission.objects.filter(
+        questionnaire=questionnaire,
+        stage="judge",
+        submitted_at__isnull=False,
+    ).values_list("user_id", flat=True)
+    rows = JudgeResponse.objects.filter(
+        questionnaire=questionnaire,
+        judge_id__in=submitted_judge_ids,
+        criterion_id__in=criterion_ids,
+        score__isnull=False,
+    ).values("criterion_id", "score")
 
     per_criterion = {}
     for row in rows:
@@ -119,8 +120,15 @@ def dma_assessment_report(request):
     unmapped = []
 
     if cycle:
+        submitted_questionnaire_ids = StageSubmission.objects.filter(
+            stage="judge",
+            submitted_at__isnull=False,
+        ).values_list("questionnaire_id", flat=True).distinct()
         questionnaires = list(
-            Questionnaire.objects.filter(cycle=cycle)
+            Questionnaire.objects.filter(
+                cycle=cycle,
+                pk__in=submitted_questionnaire_ids,
+            )
             .select_related("organization", "template")
             .order_by("organization__name")
         )
@@ -140,12 +148,11 @@ def dma_assessment_report(request):
                 # "Assessment completed" means the final assessor stage is
                 # complete; for organizations not requiring judges, use a
                 # submitted questionnaire with at least one final verifier score.
-                if q.organization.requires_judging:
-                    is_complete = q.judging_completed
-                else:
-                    is_complete = q.is_submitted and VerifierResponse.objects.filter(
-                        questionnaire=q, score__isnull=False
-                    ).exists()
+                is_complete = StageSubmission.objects.filter(
+                    questionnaire=q,
+                    stage="judge",
+                    submitted_at__isnull=False,
+                ).exists()
                 if is_complete:
                     completed += 1
                 score = _dma_score(q)

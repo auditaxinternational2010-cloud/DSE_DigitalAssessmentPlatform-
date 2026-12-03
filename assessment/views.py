@@ -680,13 +680,27 @@ def _dma_selected_cycle(request):
     return AwardCycle.objects.filter(is_open=True).first() or AwardCycle.objects.order_by('-year').first()
 
 
+def _dma_questionnaires_with_submitted_judges(questionnaires):
+    """Keep only questionnaires with at least one explicitly submitted judge stage."""
+    submitted_ids = StageSubmission.objects.filter(
+        stage='judge',
+        submitted_at__isnull=False,
+    ).values_list('questionnaire_id', flat=True).distinct()
+    return questionnaires.filter(pk__in=submitted_ids)
+
+
 def _dma_judge_columns(questionnaires):
     """Return judges who have submitted at least one score in these questionnaires."""
     ids = [q.pk for q in questionnaires]
     if not ids:
         return []
+    submitted_judge_ids = StageSubmission.objects.filter(
+        questionnaire_id__in=ids,
+        stage='judge',
+        submitted_at__isnull=False,
+    ).values_list('user_id', flat=True).distinct()
     return list(User.objects.filter(
-        judge_responses__questionnaire_id__in=ids
+        pk__in=submitted_judge_ids
     ).distinct().order_by('last_name', 'first_name', 'username'))
 
 
@@ -709,10 +723,16 @@ def _dma_score_rows(questionnaires, *, category=None):
         criterion_ids = [c.pk for c in criteria]
         possible = sum((c.weight for c in criteria), Decimal('0'))
         totals = {judge_id: Decimal('0') for judge_id in judge_ids}
+        submitted_judge_ids = StageSubmission.objects.filter(
+            questionnaire=questionnaire,
+            stage='judge',
+            submitted_at__isnull=False,
+        ).values_list('user_id', flat=True)
         scored_judges = set()
         if criterion_ids:
             for item in JudgeResponse.objects.filter(
                 questionnaire=questionnaire,
+                judge_id__in=submitted_judge_ids,
                 criterion_id__in=criterion_ids,
                 score__isnull=False,
             ).values('judge_id').annotate(total=Sum('score')):
@@ -767,7 +787,7 @@ def dma_winners_dashboard(request):
     templates_data = []
     selected_template = request.GET.get('template', '')
     if cycle:
-        questionnaires = Questionnaire.objects.filter(cycle=cycle).select_related(
+        questionnaires = _dma_questionnaires_with_submitted_judges(Questionnaire.objects.filter(cycle=cycle)).select_related(
             'organization', 'template', 'cycle'
         ).order_by('template__name', 'organization__name')
         if selected_template:
@@ -807,7 +827,7 @@ def dma_category_winners(request):
     judges = []
     categories = AssessmentCategory.objects.none()
     if cycle:
-        questionnaires = Questionnaire.objects.filter(cycle=cycle).select_related(
+        questionnaires = _dma_questionnaires_with_submitted_judges(Questionnaire.objects.filter(cycle=cycle)).select_related(
             'organization', 'template', 'cycle'
         ).order_by('organization__name')
         if selected_template:
