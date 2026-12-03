@@ -13,7 +13,12 @@
     <button class="btn btn-primary" type="submit">Apply filters</button><a class="btn btn-ghost" href="{% url 'dma_winners_dashboard' %}">Reset</a>
   </div></form>
   {% if cycle %}
-    <div class="mb-3"><strong>{{ cycle.name }}</strong></div>
+    <div class="mb-3" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <strong>{{ cycle.name }}</strong>
+      <a class="btn btn-success" href="{% url 'export_dma_winners_excel' %}?cycle={{ cycle.pk }}{% if selected_template %}&amp;template={{ selected_template }}{% endif %}">
+        <i class="bi bi-file-earmark-excel"></i> Download Excel
+      </a>
+    </div>
     {% for group in templates_data %}
     <section class="card mb-4 dma-filter-table">
       <div class="card-head" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><div><h2 class="card-title">{{ group.template_name|default:"Questionnaire template not specified" }}</h2><p class="page-subtitle mb-0">{{ group.rows|length }} organizations</p></div></div>

@@ -817,6 +817,128 @@ def dma_winners_dashboard(request):
     })
 
 
+
+@role_required('admin')
+def export_dma_winners_excel(request):
+    """Export DMA winners to an Excel workbook with one worksheet per template name."""
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    from django.http import HttpResponse
+
+    cycle = _dma_selected_cycle(request)
+    selected_template = request.GET.get('template', '')
+    wb = Workbook()
+    # Remove the default worksheet; each questionnaire template gets its own.
+    default_ws = wb.active
+    wb.remove(default_ws)
+
+    if cycle:
+        questionnaires = _dma_questionnaires_with_submitted_judges(
+            Questionnaire.objects.filter(cycle=cycle)
+        ).select_related('organization', 'template', 'cycle').order_by(
+            'template__name', 'organization__name'
+        )
+        if selected_template:
+            questionnaires = questionnaires.filter(template_id=selected_template)
+
+        template_names = list(
+            questionnaires.exclude(template__isnull=True)
+            .values_list('template__name', flat=True)
+            .distinct().order_by('template__name')
+        )
+        used_titles = set()
+        header_fill = PatternFill('solid', fgColor='17365D')
+        header_font = Font(bold=True, color='FFFFFF')
+        title_font = Font(bold=True, size=14, color='17365D')
+        thin_gray = Side(style='thin', color='D9E1F2')
+
+        for template_name in template_names:
+            group_qs = questionnaires.filter(template__name=template_name)
+            judges, rows = _dma_score_rows(group_qs)
+
+            # Excel worksheet names are limited to 31 characters and cannot
+            # contain: \ / ? * [ ] :
+            base_title = re.sub(r'[\\/*?:\[\]]', '', template_name or 'Template').strip()
+            base_title = (base_title or 'Template')[:31]
+            sheet_title = base_title
+            suffix = 2
+            while sheet_title.casefold() in used_titles:
+                tail = f'_{suffix}'
+                sheet_title = base_title[:31 - len(tail)] + tail
+                suffix += 1
+            used_titles.add(sheet_title.casefold())
+
+            ws = wb.create_sheet(title=sheet_title)
+            ws.append([f'DMA Winners — {template_name}'])
+            ws.append([f'Award cycle: {cycle.name}'])
+            ws.append([])
+            headers = ['Rank', 'Organization']
+            headers.extend(
+                (judge.get_full_name() or judge.username) for judge in judges
+            )
+            headers.extend(['Total Marks', 'Maximum Marks', 'Percentage'])
+            ws.append(headers)
+
+            for cell in ws[1]:
+                cell.font = title_font
+            for cell in ws[4]:
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+            for row in rows:
+                values = [
+                    row['rank'] if row['rank'] is not None else '',
+                    row['organization'].name,
+                ]
+                values.extend(
+                    float(item['score']) if item['score'] is not None else ''
+                    for item in row['judge_scores']
+                )
+                values.extend([
+                    float(row['total_marks']) if row['total_marks'] is not None else '',
+                    float(row['possible_marks']),
+                    float(row['percentage']) if row['percentage'] is not None else '',
+                ])
+                ws.append(values)
+
+            ws.freeze_panes = 'C5'
+            ws.auto_filter.ref = f'A4:{get_column_letter(len(headers))}{max(ws.max_row, 4)}'
+            ws.sheet_view.showGridLines = False
+            ws.row_dimensions[4].height = 32
+            ws.column_dimensions['A'].width = 10
+            ws.column_dimensions['B'].width = 42
+            for col_index in range(3, len(headers) + 1):
+                ws.column_dimensions[get_column_letter(col_index)].width = 18
+            for data_row in ws.iter_rows(min_row=5, min_col=3):
+                for cell in data_row:
+                    cell.number_format = '0.00'
+                if len(headers) >= 3:
+                    data_row[-1].number_format = '0.00"%"'
+            for row_cells in ws.iter_rows(min_row=4, max_row=ws.max_row):
+                for cell in row_cells:
+                    cell.border = Border(bottom=thin_gray)
+
+    if not wb.sheetnames:
+        ws = wb.create_sheet('No Data')
+        ws.append(['No eligible DMA winner results found for the selected cycle/template.'])
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    response = HttpResponse(
+        output.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    cycle_label = f'-{cycle.year}' if cycle else ''
+    response['Content-Disposition'] = (
+        f'attachment; filename="dma-winners{cycle_label}.xlsx"'
+    )
+    return response
+
+
 @role_required('admin')
 def dma_category_winners(request):
     """DMA category winners with questionnaire-template filtering."""
