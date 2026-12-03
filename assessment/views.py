@@ -817,22 +817,20 @@ def dma_winners_dashboard(request):
     })
 
 
-
 @role_required('admin')
 def export_dma_winners_excel(request):
-    """Export DMA winners to an Excel workbook with one worksheet per template name."""
+    """Download DMA winners as an Excel workbook, one worksheet per template name."""
     from io import BytesIO
+    from django.http import HttpResponse
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
-    from django.http import HttpResponse
 
     cycle = _dma_selected_cycle(request)
-    selected_template = request.GET.get('template', '')
-    wb = Workbook()
-    # Remove the default worksheet; each questionnaire template gets its own.
-    default_ws = wb.active
-    wb.remove(default_ws)
+    selected_template = request.GET.get('template', '').strip()
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
 
     if cycle:
         questionnaires = _dma_questionnaires_with_submitted_judges(
@@ -846,32 +844,33 @@ def export_dma_winners_excel(request):
         template_names = list(
             questionnaires.exclude(template__isnull=True)
             .values_list('template__name', flat=True)
-            .distinct().order_by('template__name')
+            .distinct()
+            .order_by('template__name')
         )
-        used_titles = set()
-        header_fill = PatternFill('solid', fgColor='17365D')
+
+        used_sheet_names = set()
+        header_fill = PatternFill(fill_type='solid', fgColor='17365D')
         header_font = Font(bold=True, color='FFFFFF')
         title_font = Font(bold=True, size=14, color='17365D')
-        thin_gray = Side(style='thin', color='D9E1F2')
+        bottom_border = Border(bottom=Side(style='thin', color='D9E1F2'))
 
         for template_name in template_names:
-            group_qs = questionnaires.filter(template__name=template_name)
-            judges, rows = _dma_score_rows(group_qs)
+            template_qs = questionnaires.filter(template__name=template_name)
+            judges, rows = _dma_score_rows(template_qs)
 
-            # Excel worksheet names are limited to 31 characters and cannot
-            # contain: \ / ? * [ ] :
-            base_title = re.sub(r'[\\/*?:\[\]]', '', template_name or 'Template').strip()
-            base_title = (base_title or 'Template')[:31]
-            sheet_title = base_title
+            # Excel sheet names: max 31 chars; these characters are prohibited.
+            clean_name = _re.sub(r'[\\/*?:\[\]]', '', template_name or '').strip()
+            base_name = (clean_name or 'Template')[:31]
+            sheet_name = base_name
             suffix = 2
-            while sheet_title.casefold() in used_titles:
-                tail = f'_{suffix}'
-                sheet_title = base_title[:31 - len(tail)] + tail
+            while sheet_name.casefold() in used_sheet_names:
+                suffix_text = f'_{suffix}'
+                sheet_name = base_name[:31 - len(suffix_text)] + suffix_text
                 suffix += 1
-            used_titles.add(sheet_title.casefold())
+            used_sheet_names.add(sheet_name.casefold())
 
-            ws = wb.create_sheet(title=sheet_title)
-            ws.append([f'DMA Winners — {template_name}'])
+            ws = workbook.create_sheet(title=sheet_name)
+            ws.append([f'DMA Winners - {template_name}'])
             ws.append([f'Award cycle: {cycle.name}'])
             ws.append([])
             headers = ['Rank', 'Organization']
@@ -881,61 +880,65 @@ def export_dma_winners_excel(request):
             headers.extend(['Total Marks', 'Maximum Marks', 'Percentage'])
             ws.append(headers)
 
-            for cell in ws[1]:
-                cell.font = title_font
+            ws['A1'].font = title_font
             for cell in ws[4]:
                 cell.font = header_font
                 cell.fill = header_fill
-                cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-
-            for row in rows:
-                values = [
-                    row['rank'] if row['rank'] is not None else '',
-                    row['organization'].name,
-                ]
-                values.extend(
-                    float(item['score']) if item['score'] is not None else ''
-                    for item in row['judge_scores']
+                cell.alignment = Alignment(
+                    horizontal='center', vertical='center', wrap_text=True
                 )
-                values.extend([
-                    float(row['total_marks']) if row['total_marks'] is not None else '',
-                    float(row['possible_marks']),
-                    float(row['percentage']) if row['percentage'] is not None else '',
-                ])
-                ws.append(values)
 
+            for item in rows:
+                excel_row = [
+                    item['rank'] if item['rank'] is not None else None,
+                    item['organization'].name,
+                ]
+                excel_row.extend(
+                    float(score['score']) if score['score'] is not None else None
+                    for score in item['judge_scores']
+                )
+                excel_row.extend([
+                    float(item['total_marks']) if item['total_marks'] is not None else None,
+                    float(item['possible_marks']),
+                    float(item['percentage']) if item['percentage'] is not None else None,
+                ])
+                ws.append(excel_row)
+
+            last_col = get_column_letter(len(headers))
             ws.freeze_panes = 'C5'
-            ws.auto_filter.ref = f'A4:{get_column_letter(len(headers))}{max(ws.max_row, 4)}'
+            ws.auto_filter.ref = f'A4:{last_col}{max(ws.max_row, 4)}'
             ws.sheet_view.showGridLines = False
             ws.row_dimensions[4].height = 32
             ws.column_dimensions['A'].width = 10
             ws.column_dimensions['B'].width = 42
             for col_index in range(3, len(headers) + 1):
                 ws.column_dimensions[get_column_letter(col_index)].width = 18
-            for data_row in ws.iter_rows(min_row=5, min_col=3):
-                for cell in data_row:
-                    cell.number_format = '0.00'
+
+            # Score columns and total/max marks use two decimal places.
+            for row_index in range(5, ws.max_row + 1):
+                for col_index in range(3, len(headers)):
+                    ws.cell(row=row_index, column=col_index).number_format = '0.00'
                 if len(headers) >= 3:
-                    data_row[-1].number_format = '0.00"%"'
-            for row_cells in ws.iter_rows(min_row=4, max_row=ws.max_row):
-                for cell in row_cells:
-                    cell.border = Border(bottom=thin_gray)
+                    ws.cell(row=row_index, column=len(headers)).number_format = '0.00"%"'
+            for row in ws.iter_rows(min_row=4, max_row=ws.max_row):
+                for cell in row:
+                    cell.border = bottom_border
 
-    if not wb.sheetnames:
-        ws = wb.create_sheet('No Data')
-        ws.append(['No eligible DMA winner results found for the selected cycle/template.'])
+    if not workbook.sheetnames:
+        ws = workbook.create_sheet('No Data')
+        ws.append(['No eligible DMA winner results were found for this cycle and filter.'])
+        ws.column_dimensions['A'].width = 85
 
-    output = BytesIO()
-    wb.save(output)
-    output.seek(0)
+    stream = BytesIO()
+    workbook.save(stream)
+    stream.seek(0)
+
     response = HttpResponse(
-        output.getvalue(),
+        stream.getvalue(),
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
-    cycle_label = f'-{cycle.year}' if cycle else ''
-    response['Content-Disposition'] = (
-        f'attachment; filename="dma-winners{cycle_label}.xlsx"'
-    )
+    cycle_part = f'-{cycle.year}' if cycle else ''
+    response['Content-Disposition'] = f'attachment; filename="dma-winners{cycle_part}.xlsx"'
     return response
 
 

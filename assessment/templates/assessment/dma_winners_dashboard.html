@@ -16,7 +16,7 @@
     <div class="mb-3" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
       <strong>{{ cycle.name }}</strong>
       <a class="btn btn-success" href="{% url 'export_dma_winners_excel' %}?cycle={{ cycle.pk }}{% if selected_template %}&amp;template={{ selected_template }}{% endif %}">
-        <i class="bi bi-file-earmark-excel"></i> Download Excel
+        Download Excel
       </a>
     </div>
     {% for group in templates_data %}
