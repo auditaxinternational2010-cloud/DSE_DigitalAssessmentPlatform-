@@ -943,6 +943,142 @@ def export_dma_winners_excel(request):
 
 
 @role_required('admin')
+def export_dma_winners_judges_comments_excel(request):
+    """Export criterion-level comments from submitted judges for the top 3 organizations per template."""
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    cycle = _dma_selected_cycle(request)
+    selected_template = request.GET.get('template', '').strip()
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+
+    if cycle:
+        questionnaires = _dma_questionnaires_with_submitted_judges(
+            Questionnaire.objects.filter(cycle=cycle)
+        ).select_related('organization', 'template', 'cycle').order_by(
+            'template__name', 'organization__name'
+        )
+        if selected_template:
+            questionnaires = questionnaires.filter(template_id=selected_template)
+
+        template_names = list(
+            questionnaires.exclude(template__isnull=True)
+            .values_list('template__name', flat=True).distinct().order_by('template__name')
+        )
+        used_sheet_names = set()
+        header_fill = PatternFill(fill_type='solid', fgColor='17365D')
+        header_font = Font(bold=True, color='FFFFFF')
+        title_font = Font(bold=True, size=14, color='17365D')
+        bottom_border = Border(bottom=Side(style='thin', color='D9E1F2'))
+
+        for template_name in template_names:
+            template_qs = questionnaires.filter(template__name=template_name)
+            _judges, ranked_rows = _dma_score_rows(template_qs)
+            # Strict cap: never export more than three organizations for a template.
+            winners = [row for row in ranked_rows if row['total_marks'] is not None][:3]
+
+            clean_name = _re.sub(r'[\\/*?:\[\]]', '', template_name or '').strip()
+            base_name = (clean_name or 'Template')[:31]
+            sheet_name = base_name
+            suffix = 2
+            while sheet_name.casefold() in used_sheet_names:
+                suffix_text = f'_{suffix}'
+                sheet_name = base_name[:31 - len(suffix_text)] + suffix_text
+                suffix += 1
+            used_sheet_names.add(sheet_name.casefold())
+
+            ws = workbook.create_sheet(title=sheet_name)
+            ws.append([f'DMA Winners - Judges Comments - {template_name}'])
+            ws.append([f'Award cycle: {cycle.name}'])
+            ws.append(['Maximum winners per questionnaire template: 3'])
+            headers = [
+                'Winner Rank', 'Organization', 'Questionnaire Template',
+                'Judge', 'Assessment Category', 'Criterion Number',
+                'Criterion', 'Assessment Dimension', 'Judge Score', 'Judge Comment',
+            ]
+            ws.append(headers)
+            ws['A1'].font = title_font
+            for cell in ws[4]:
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+            for winner in winners:
+                questionnaire = winner['questionnaire']
+                submitted_judge_ids = list(StageSubmission.objects.filter(
+                    questionnaire=questionnaire,
+                    stage='judge',
+                    submitted_at__isnull=False,
+                ).values_list('user_id', flat=True).distinct())
+                comments = JudgeResponse.objects.filter(
+                    questionnaire=questionnaire,
+                    judge_id__in=submitted_judge_ids,
+                ).select_related('judge', 'criterion', 'criterion__category').order_by(
+                    'judge__last_name', 'judge__first_name',
+                    'criterion__category__order', 'criterion__order', 'criterion__number',
+                )
+                written_comment_count = 0
+                for item in comments:
+                    comment = (item.notes or '').strip()
+                    if not comment:
+                        continue
+                    ws.append([
+                        winner['rank'],
+                        winner['organization'].name,
+                        template_name,
+                        item.judge.get_full_name() or item.judge.username,
+                        item.criterion.category.name,
+                        item.criterion.number,
+                        item.criterion.name,
+                        item.criterion.assessment_area or '',
+                        float(item.score) if item.score is not None else None,
+                        comment,
+                    ])
+                    written_comment_count += 1
+                if not written_comment_count:
+                    ws.append([
+                        winner['rank'], winner['organization'].name, template_name,
+                        '', '', '', '', '', None,
+                        'No written comments were recorded by submitted judges.',
+                    ])
+
+            if not winners:
+                ws.append(['No eligible winners with submitted judge scores were found.'])
+
+            ws.freeze_panes = 'D5'
+            ws.auto_filter.ref = f'A4:{get_column_letter(len(headers))}{max(ws.max_row, 4)}'
+            ws.sheet_view.showGridLines = False
+            ws.row_dimensions[4].height = 34
+            widths = [12, 38, 30, 25, 28, 16, 55, 28, 14, 85]
+            for col_index, width in enumerate(widths, 1):
+                ws.column_dimensions[get_column_letter(col_index)].width = width
+            for row in ws.iter_rows(min_row=5, max_row=ws.max_row):
+                for cell in row:
+                    cell.alignment = Alignment(vertical='top', wrap_text=(cell.column in (7, 10)))
+                    cell.border = bottom_border
+                ws.cell(row=row[0].row, column=9).number_format = '0.00'
+
+    if not workbook.sheetnames:
+        ws = workbook.create_sheet('No Data')
+        ws.append(['No eligible DMA winners were found for this cycle and filter.'])
+        ws.column_dimensions['A'].width = 85
+
+    stream = BytesIO()
+    workbook.save(stream)
+    stream.seek(0)
+    response = HttpResponse(
+        stream.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    cycle_part = f'-{cycle.year}' if cycle else ''
+    response['Content-Disposition'] = f'attachment; filename="dma-winners-judges-comments{cycle_part}.xlsx"'
+    return response
+
+
+@role_required('admin')
 def dma_category_winners(request):
     """DMA category winners with questionnaire-template filtering."""
     cycle = _dma_selected_cycle(request)

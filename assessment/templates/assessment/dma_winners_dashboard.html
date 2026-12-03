@@ -18,6 +18,9 @@
       <a class="btn btn-success" href="{% url 'export_dma_winners_excel' %}?cycle={{ cycle.pk }}{% if selected_template %}&amp;template={{ selected_template }}{% endif %}">
         Download Excel
       </a>
+      <a class="btn btn-primary" href="{% url 'export_dma_winners_judges_comments_excel' %}?cycle={{ cycle.pk }}{% if selected_template %}&amp;template={{ selected_template }}{% endif %}">
+        Export Top 3 Winners' Judges Comments
+      </a>
     </div>
     {% for group in templates_data %}
     <section class="card mb-4 dma-filter-table">

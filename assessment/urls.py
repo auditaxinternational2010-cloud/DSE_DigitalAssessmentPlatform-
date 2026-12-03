@@ -12,6 +12,7 @@ urlpatterns = [
     path('admin-dashboard/judges-scores/', views.admin_judges_scores, name='admin_judges_scores'),
     path('admin-dashboard/dma-winners/', views.dma_winners_dashboard, name='dma_winners_dashboard'),
     path('admin-dashboard/dma-winners/export-excel/', views.export_dma_winners_excel, name='export_dma_winners_excel'),
+    path('admin-dashboard/dma-winners/judges-comments/export-excel/', views.export_dma_winners_judges_comments_excel, name='export_dma_winners_judges_comments_excel'),
     path('admin-dashboard/dma-category-winners/', views.dma_category_winners, name='dma_category_winners'),
     path('admin-dashboard/dma-assessment-dimension-winners/', views.dma_assessment_dimension_winners, name='dma_assessment_dimension_winners'),
     path('admin-dashboard/judges-report/', views.judges_report, name='judges_report'),
