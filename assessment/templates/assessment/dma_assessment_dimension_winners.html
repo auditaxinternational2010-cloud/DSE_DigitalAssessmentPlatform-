@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}DMA Assessment Dimension Winners — DSE{% endblock %}
+{% block breadcrumb_parent %}DSE Admin{% endblock %}
+{% block breadcrumb_current %}DMA Assessment Dimension Winners{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="page-head" style="gap:12px;flex-wrap:wrap;">
+    <div><h1 class="page-title t-display">DMA Assessment Dimension Winners</h1>
+    <p class="page-subtitle">Organization rankings by assessment dimension, with individual judge scores and total marks.</p></div>
+  </div>
+  <form method="get" class="card mb-4">
+    <div class="card-body" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;">
+      <div><label class="form-label">Award cycle</label><select class="form-select" name="cycle" onchange="this.form.submit()">
+        {% for item in cycles %}<option value="{{ item.pk }}" {% if cycle.pk == item.pk %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select></div>
+      <div><label class="form-label">Questionnaire template</label><select class="form-select" name="template">
+        <option value="">All questionnaire templates</option>
+        {% for item in templates %}<option value="{{ item.pk }}" {% if selected_template == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select></div>
+      <div><label class="form-label">Assessment dimension</label><select class="form-select" name="dimension">
+        <option value="">All dimensions</option>
+        {% for item in dimensions %}<option value="{{ item }}" {% if selected_dimension == item %}selected{% endif %}>{{ item }}</option>{% endfor %}
+      </select></div>
+      <button class="btn btn-primary" type="submit">Apply filters</button>
+      <a class="btn btn-ghost" href="{% url 'dma_assessment_dimension_winners' %}">Reset</a>
+    </div>
+  </form>
+  {% if cycle %}
+    <div class="mb-3"><strong>{{ cycle.name }}</strong></div>
+    {% for template in template_tables %}
+      <section class="card mb-4">
+        <div class="card-head"><h2 class="card-title">{{ template.template_name }}</h2></div>
+        <div class="card-body">
+          {% for group in template.dimension_tables %}
+            <section class="dma-filter-table mb-4">
+              <h3 class="h6 mb-3">{{ group.dimension }}</h3>
+              <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                  <thead>
+                    <tr><th>Rank</th><th>Organization</th>
+                      {% for judge in group.judges %}<th class="text-end">{{ judge.get_full_name|default:judge.username }}</th>{% endfor %}
+                      <th class="text-end">Total Score</th><th class="text-end">Maximum Score</th><th class="text-end">Percentage</th>
+                    </tr>
+                    <tr class="dma-filter-row">
+                      <th><input class="form-control form-control-sm" data-col="0" placeholder="Filter rank"></th>
+                      <th><input class="form-control form-control-sm" data-col="1" placeholder="Search organization"></th>
+                      {% for judge in group.judges %}<th><input class="form-control form-control-sm" data-col="{{ forloop.counter|add:1 }}" placeholder="Filter score"></th>{% endfor %}
+                      <th><input class="form-control form-control-sm" data-col="{{ group.judges|length|add:2 }}" placeholder="Filter total"></th>
+                      <th><input class="form-control form-control-sm" data-col="{{ group.judges|length|add:3 }}" placeholder="Filter maximum"></th>
+                      <th><input class="form-control form-control-sm" data-col="{{ group.judges|length|add:4 }}" placeholder="Filter %"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for row in group.rows %}
+                    <tr>
+                      <td><strong>{% if row.rank %}{{ row.rank }}{% else %}—{% endif %}</strong></td>
+                      <td>{{ row.organization.name }}</td>
+                      {% for score in row.judge_scores %}<td class="text-end">{% if score.score is not None %}{{ score.score|floatformat:2 }}{% else %}—{% endif %}</td>{% endfor %}
+                      <td class="text-end"><strong>{% if row.total_marks is not None %}{{ row.total_marks|floatformat:2 }}{% else %}—{% endif %}</strong></td>
+                      <td class="text-end">{{ row.possible_marks|floatformat:2 }}</td>
+                      <td class="text-end">{% if row.percentage is not None %}{{ row.percentage|floatformat:2 }}%{% else %}—{% endif %}</td>
+                    </tr>
+                    {% empty %}<tr><td colspan="20" class="text-center text-muted py-3">No scores recorded for this dimension.</td></tr>{% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          {% empty %}<p class="text-muted mb-0">No assessment dimensions or scores match these filters.</p>{% endfor %}
+        </div>
+      </section>
+    {% empty %}<div class="card"><div class="card-body text-muted">No questionnaire templates were found for this cycle.</div></div>{% endfor %}
+  {% else %}<div class="alert alert-info">No award cycle is available.</div>{% endif %}
+</div>
+<script>
+document.querySelectorAll('.dma-filter-table').forEach(function(section){
+  const table=section.querySelector('table'); if(!table) return;
+  const filters=section.querySelectorAll('.dma-filter-row input');
+  filters.forEach(function(input){input.addEventListener('input',function(){
+    table.querySelectorAll('tbody tr').forEach(function(row){
+      row.style.display=Array.from(filters).every(function(f){
+        const cell=row.cells[Number(f.dataset.col)];
+        return !f.value || (cell && cell.textContent.toLowerCase().includes(f.value.toLowerCase()));
+      })?'':'none';
+    });
+  });});
+});
+</script>
+{% endblock %}

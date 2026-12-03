@@ -762,27 +762,28 @@ def _dma_score_rows(questionnaires, *, category=None):
 
 @role_required('admin')
 def dma_winners_dashboard(request):
-    """DMA winners grouped into separate tables for each questionnaire template."""
+    """DMA winners grouped once per distinct questionnaire template name."""
     cycle = _dma_selected_cycle(request)
     templates_data = []
-    judge_columns = []
+    selected_template = request.GET.get('template', '')
     if cycle:
-        template_id = request.GET.get('template')
         questionnaires = Questionnaire.objects.filter(cycle=cycle).select_related(
             'organization', 'template', 'cycle'
         ).order_by('template__name', 'organization__name')
-        if template_id:
-            questionnaires = questionnaires.filter(template_id=template_id)
-        template_ids = list(questionnaires.values_list('template_id', flat=True).distinct())
-        for template_id_value in template_ids:
-            template = QuestionnaireTemplate.objects.filter(pk=template_id_value).first()
-            group_qs = questionnaires.filter(template_id=template_id_value)
+        if selected_template:
+            questionnaires = questionnaires.filter(template_id=selected_template)
+
+        # Group by displayed template name, not template PK, so duplicate
+        # template records with the same name never create duplicate tables.
+        template_names = list(
+            questionnaires.exclude(template__isnull=True)
+            .values_list('template__name', flat=True).distinct().order_by('template__name')
+        )
+        for template_name in template_names:
+            group_qs = questionnaires.filter(template__name=template_name)
             judges, rows = _dma_score_rows(group_qs)
-            for judge in judges:
-                if judge.pk not in [item.pk for item in judge_columns]:
-                    judge_columns.append(judge)
             templates_data.append({
-                'template': template,
+                'template_name': template_name,
                 'rows': rows,
                 'judges': judges,
             })
@@ -790,7 +791,7 @@ def dma_winners_dashboard(request):
         'cycle': cycle,
         'cycles': AwardCycle.objects.order_by('-year'),
         'templates_data': templates_data,
-        'selected_template': request.GET.get('template', ''),
+        'selected_template': selected_template,
         'page_title': 'DMA Winners Dashboard',
         'page_subtitle': 'Organization rankings and individual judge totals by questionnaire template.',
     })
@@ -841,6 +842,151 @@ def dma_category_winners(request):
         'selected_category': selected_category,
         'page_title': 'DMA Category Winners',
         'page_subtitle': 'Category rankings with individual judge totals and overall category marks.',
+    })
+
+
+def _dma_dimension_score_rows(questionnaires, dimension):
+    """Calculate each judge's total within one assessment dimension."""
+    questionnaire_list = list(questionnaires)
+    judge_columns = _dma_judge_columns(questionnaire_list)
+    rows = []
+    judge_ids = [judge.pk for judge in judge_columns]
+
+    for questionnaire in questionnaire_list:
+        categories = _categories_for_questionnaire(questionnaire, active_only=False)
+        criteria = list(Criterion.objects.filter(
+            category__in=categories,
+            category__is_active=True,
+            is_active=True,
+            is_numeric=False,
+            assessment_area__iexact=dimension,
+        ).order_by('category__order', 'order', 'number'))
+        criterion_ids = [criterion.pk for criterion in criteria]
+        possible = sum((criterion.weight for criterion in criteria), Decimal('0'))
+        totals = {judge_id: Decimal('0') for judge_id in judge_ids}
+        scored_judges = set()
+        if criterion_ids:
+            score_totals = JudgeResponse.objects.filter(
+                questionnaire=questionnaire,
+                criterion_id__in=criterion_ids,
+                score__isnull=False,
+            ).values('judge_id').annotate(total=Sum('score'))
+            for item in score_totals:
+                totals[item['judge_id']] = item['total'] or Decimal('0')
+                scored_judges.add(item['judge_id'])
+
+        judge_scores = []
+        for judge in judge_columns:
+            score = totals.get(judge.pk, Decimal('0')).quantize(Decimal('0.01'))
+            judge_scores.append({
+                'judge': judge,
+                'score': score if judge.pk in scored_judges else None,
+            })
+
+        submitted_totals = [totals[judge_id] for judge_id in scored_judges]
+        total_marks = (
+            (sum(submitted_totals, Decimal('0')) / len(submitted_totals)).quantize(Decimal('0.01'))
+            if submitted_totals else None
+        )
+        percentage = (
+            (total_marks / possible * Decimal('100')).quantize(Decimal('0.01'))
+            if total_marks is not None and possible > 0 else None
+        )
+        rows.append({
+            'questionnaire': questionnaire,
+            'organization': questionnaire.organization,
+            'dimension': dimension,
+            'judge_scores': judge_scores,
+            'total_marks': total_marks,
+            'possible_marks': possible.quantize(Decimal('0.01')),
+            'percentage': percentage,
+            'rank': None,
+        })
+
+    rows.sort(key=lambda row: (
+        row['total_marks'] is None,
+        -(row['total_marks'] or Decimal('0')),
+        row['organization'].name.lower(),
+    ))
+    rank = 0
+    previous = object()
+    for position, row in enumerate(rows, 1):
+        if row['total_marks'] is not None:
+            if row['total_marks'] != previous:
+                rank = position
+                previous = row['total_marks']
+            row['rank'] = rank
+    return judge_columns, rows
+
+
+@role_required('admin')
+def dma_assessment_dimension_winners(request):
+    """DMA winners ranked separately for each assessment area/dimension."""
+    cycle = _dma_selected_cycle(request)
+    selected_template = request.GET.get('template', '')
+    selected_dimension = request.GET.get('dimension', '')
+    template_tables = []
+
+    if cycle:
+        questionnaires = Questionnaire.objects.filter(
+            cycle=cycle, template__isnull=False
+        ).select_related('organization', 'template', 'cycle').order_by(
+            'template__name', 'organization__name'
+        )
+        if selected_template:
+            questionnaires = questionnaires.filter(template_id=selected_template)
+
+        # Assessment dimensions are imported into Criterion.assessment_area.
+        dimension_values = list(
+            Criterion.objects.filter(
+                category__cycle=cycle,
+                category__is_active=True,
+                is_active=True,
+                is_numeric=False,
+            ).exclude(assessment_area='')
+            .values_list('assessment_area', flat=True).distinct().order_by('assessment_area')
+        )
+        if selected_dimension:
+            dimension_values = [
+                value for value in dimension_values
+                if value.casefold() == selected_dimension.casefold()
+            ]
+
+        template_names = list(
+            questionnaires.values_list('template__name', flat=True)
+            .distinct().order_by('template__name')
+        )
+        for template_name in template_names:
+            template_qs = questionnaires.filter(template__name=template_name)
+            dimension_tables = []
+            for dimension in dimension_values:
+                dimension_judges, rows = _dma_dimension_score_rows(template_qs, dimension)
+                if not rows:
+                    continue
+                dimension_tables.append({
+                    'dimension': dimension,
+                    'judges': dimension_judges,
+                    'rows': rows,
+                })
+            template_tables.append({
+                'template_name': template_name,
+                'dimension_tables': dimension_tables,
+            })
+
+    return render(request, 'assessment/dma_assessment_dimension_winners.html', {
+        'cycle': cycle,
+        'cycles': AwardCycle.objects.order_by('-year'),
+        'templates': QuestionnaireTemplate.objects.filter(cycle=cycle).order_by('name') if cycle else [],
+        'dimensions': list(
+            Criterion.objects.filter(category__cycle=cycle, is_active=True)
+            .exclude(assessment_area='').values_list('assessment_area', flat=True)
+            .distinct().order_by('assessment_area')
+        ) if cycle else [],
+        'template_tables': template_tables,
+        'selected_template': selected_template,
+        'selected_dimension': selected_dimension,
+        'page_title': 'DMA Assessment Dimension Winners',
+        'page_subtitle': 'Organization rankings by Environmental, Social, Governance and other assessment dimensions.',
     })
 
 

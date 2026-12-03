@@ -16,7 +16,7 @@
     <div class="mb-3"><strong>{{ cycle.name }}</strong></div>
     {% for group in templates_data %}
     <section class="card mb-4 dma-filter-table">
-      <div class="card-head" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><div><h2 class="card-title">{{ group.template.name|default:"Questionnaire template not specified" }}</h2><p class="page-subtitle mb-0">{{ group.rows|length }} organizations</p></div></div>
+      <div class="card-head" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><div><h2 class="card-title">{{ group.template_name|default:"Questionnaire template not specified" }}</h2><p class="page-subtitle mb-0">{{ group.rows|length }} organizations</p></div></div>
       <div class="card-body tight"><div class="table-responsive">
         <table class="table table-sm align-middle mb-0">
           <thead><tr><th>Rank</th><th>Organization</th>{% for judge in group.judges %}<th class="text-end">{{ judge.get_full_name|default:judge.username }}</th>{% endfor %}<th class="text-end">Total Marks</th><th class="text-end">Maximum Marks</th><th class="text-end">Percentage</th></tr>
