@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}DMA Category Winners — DSE{% endblock %}
+{% block breadcrumb_parent %}DSE Admin{% endblock %}
+{% block breadcrumb_current %}DMA Category Winners{% endblock %}
+{% block content %}
+<div class="container">
+  <div class="page-head" style="gap:12px;flex-wrap:wrap;"><div><h1 class="page-title t-display">DMA Category Winners</h1><p class="page-subtitle">Organization rankings for each category, with individual judge totals and total category marks.</p></div></div>
+  <form method="get" class="card mb-4"><div class="card-body" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;">
+    <div><label class="form-label">Award cycle</label><select class="form-select" name="cycle" onchange="this.form.submit()">{% for item in cycles %}<option value="{{ item.pk }}" {% if cycle.pk == item.pk %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></div>
+    <div><label class="form-label">Questionnaire name</label><select class="form-select" name="template" onchange="this.form.submit()"><option value="">All questionnaires</option>{% for item in templates %}<option value="{{ item.pk }}" {% if selected_template == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></div>
+    <div><label class="form-label">Category</label><select class="form-select" name="category"><option value="">All categories</option>{% for item in categories %}<option value="{{ item.pk }}" {% if selected_category == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></div>
+    <button class="btn btn-primary" type="submit">Apply filters</button><a class="btn btn-ghost" href="{% url 'dma_category_winners' %}">Reset</a>
+  </div></form>
+  {% if cycle %}<div class="mb-3"><strong>{{ cycle.name }}</strong></div>
+    {% for group in category_tables %}
+    <section class="card mb-4 dma-filter-table">
+      <div class="card-head" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><div><h2 class="card-title">{{ group.category.name }}</h2><p class="page-subtitle mb-0">{{ group.template.name }} · {{ group.rows|length }} organizations</p></div></div>
+      <div class="card-body tight"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Rank</th><th>Organization</th>{% for judge in group.judges %}<th class="text-end">{{ judge.get_full_name|default:judge.username }}</th>{% endfor %}<th class="text-end">Total Marks</th><th class="text-end">Maximum Marks</th><th class="text-end">Percentage</th></tr>
+        <tr class="dma-filter-row"><th><input class="form-control form-control-sm" data-col="0" placeholder="Filter rank"></th><th><input class="form-control form-control-sm" data-col="1" placeholder="Search organization"></th>{% for judge in group.judges %}<th><input class="form-control form-control-sm" data-col="{{ forloop.counter|add:1 }}" placeholder="Filter score"></th>{% endfor %}<th><input class="form-control form-control-sm" data-col="{{ group.judges|length|add:2 }}" placeholder="Filter total"></th><th><input class="form-control form-control-sm" data-col="{{ group.judges|length|add:3 }}" placeholder="Filter maximum"></th><th><input class="form-control form-control-sm" data-col="{{ group.judges|length|add:4 }}" placeholder="Filter %"></th></tr></thead>
+        <tbody>{% for row in group.rows %}<tr><td><strong>{% if row.rank %}{{ row.rank }}{% else %}—{% endif %}</strong></td><td>{{ row.organization.name }}</td>{% for score in row.judge_scores %}<td class="text-end">{% if score.score is not None %}{{ score.score|floatformat:2 }}{% else %}—{% endif %}</td>{% endfor %}<td class="text-end"><strong>{% if row.total_marks is not None %}{{ row.total_marks|floatformat:2 }}{% else %}—{% endif %}</strong></td><td class="text-end">{{ row.possible_marks|floatformat:2 }}</td><td class="text-end">{% if row.percentage is not None %}{{ row.percentage|floatformat:2 }}%{% else %}—{% endif %}</td></tr>{% empty %}<tr><td colspan="20" class="text-center text-muted py-3">No organizations found for this category.</td></tr>{% endfor %}</tbody>
+      </table></div></div>
+    </section>
+    {% empty %}<div class="card"><div class="card-body text-muted">No categories or questionnaires match the selected filters.</div></div>{% endfor %}
+  {% else %}<div class="alert alert-info">No award cycle is available.</div>{% endif %}
+</div>
+<script>
+document.querySelectorAll('.dma-filter-table').forEach(function(section){
+  const table=section.querySelector('table'); if(!table) return;
+  const filters=section.querySelectorAll('.dma-filter-row input');
+  filters.forEach(function(input){input.addEventListener('input',function(){
+    table.querySelectorAll('tbody tr').forEach(function(row){
+      row.style.display=Array.from(filters).every(function(f){
+        const cell=row.cells[Number(f.dataset.col)];
+        return !f.value || (cell && cell.textContent.toLowerCase().includes(f.value.toLowerCase()));
+      })?'':'none';
+    });
+  });});
+});
+</script>
+{% endblock %}

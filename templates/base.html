@@ -65,6 +65,8 @@
           </a>
 
           <a href="{% url 'dma_assessment_report' %}" class="nav-item {% if request.resolver_match.url_name == 'dma_assessment_report' %}active{% endif %}">DMA Assessment Report</a>
+          <a href="{% url 'dma_winners_dashboard' %}" class="nav-item {% if request.resolver_match.url_name == 'dma_winners_dashboard' %}active{% endif %}">DMA Winners Dashboard</a>
+          <a href="{% url 'dma_category_winners' %}" class="nav-item {% if request.resolver_match.url_name == 'dma_category_winners' %}active{% endif %}">DMA Category Winners</a>
 
           <a href="{% url 'reports_list' %}" class="nav-item {% if request.resolver_match.url_name == 'reports_list' or request.resolver_match.url_name == 'reports_cycle' %}active{% endif %}">
             <span style="display:inline-flex;align-items:center;gap:10px;">
